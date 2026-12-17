@@ -207,3 +207,5 @@ button.opt:nth-of-type(2){animation-delay:.06s}button.opt:nth-of-type(3){animati
 .tornado .vb b{font-size:10px;margin-inline-end:4px}
 .tornado.gone{transition:opacity .35s,transform .35s;opacity:0;transform:scale(1.4)}
 .intro.out{animation:fxout .5s forwards}
+
+.explain{background:#fff;border:1.5px dashed #e2cfbf;border-radius:14px;padding:10px 12px;margin:0 0 10px;font-size:15px;line-height:1.5}.explain b{display:block;margin-bottom:2px}

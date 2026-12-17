@@ -352,7 +352,10 @@
     var mode = S.pmode || 'solo';
     var me = current();
     var h = top('home') + '<h2>מי משחק?</h2>' +
-      '<div class="tabs"><button class="' + (mode === 'solo' ? 'on' : '') + '" data-act="pmode" data-v="solo">שחקן אחד</button><button class="' + (mode === 'shared' ? 'on' : '') + '" data-act="pmode" data-v="shared">משחק משותף</button></div>';
+      '<div class="tabs"><button class="' + (mode === 'solo' ? 'on' : '') + '" data-act="pmode" data-v="solo">שחקן אחד</button><button class="' + (mode === 'shared' ? 'on' : '') + '" data-act="pmode" data-v="shared">משחק משותף</button></div>' +
+      (mode === 'solo'
+        ? '<div class="explain"><b>👤 שחקן אחד</b> בוחרים את השם שלכם ומשחקים לבד מהטלפון שלכם. השאלות מותאמות לגיל שלכם, והניקוד נרשם על שמכם בלוח התוצאות המשפחתי. הטלפון יזכור אתכם לפעם הבאה.</div>'
+        : '<div class="explain"><b>👨‍👩‍👧 משחק משותף</b> כמה בני משפחה מאותו בית משחקים יחד על טלפון אחד ומעבירים אותו מיד ליד. כל אחד מקבל בתורו שאלה משלו שמותאמת לגיל שלו, וכל אחד צובר ניקוד לעצמו. בסוף הסבב רואים מי ניצח, והתוצאות של כולם נרשמות בלוח.</div>');
     if (mode === 'solo') {
       B.households.forEach(function (hh) {
         h += '<div class="hh">' + esc(hh.name) + '</div>';
@@ -362,7 +365,7 @@
         });
       });
     } else {
-      h += '<p class="mut">משחקים כמה ביחד מטלפון אחד, בתורות. בוחרים משפחה ואז מי משתתף.</p>';
+      h += '<p class="mut">בוחרים בית, ואז מסמנים מי מצטרף לסבב.</p>';
       var sel = S.sharedSel || [];
       B.households.forEach(function (hh, i) {
         var ms = hh.members.filter(function (id) { var p = player(id); return p && !p.noplay; });
