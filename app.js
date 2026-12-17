@@ -286,16 +286,20 @@
       if (closed) return; closed = true; timers.forEach(clearTimeout);
       if (window.FX) { FX.unlock(); FX.snd.whoosh(); setTimeout(function () { FX.snd.whoosh(); }, 1200); }
       var pool = (B.msgs || []).filter(function (m) { return !m[4] && m[3].length >= 6 && m[3].length <= 34 && /[א-ת]/.test(m[3]) && !/http|<|\n/.test(m[3]); });
-      var v = document.createElement('div'); v.className = 'vortex';
-      var N = 56, h = '';
+      // tornado: chat bubbles orbit a 3D funnel (narrow at the ground, wide at the top) and get sucked upward
+      var v = document.createElement('div'); v.className = 'tornado';
+      var H = innerHeight, N = 72, h = '<div class="tn-funnel"></div><div class="tn-dust"></div><div class="tn-stage">';
       for (var i = 0; i < N; i++) {
         var m = pool[Math.floor(Math.random() * pool.length)] || ['', '', 'nad', '😂'];
-        var ang = i * 32, rad = 16 + i * 6.5;
-        h += '<div class="vb" style="transform:rotate(' + ang + 'deg) translateX(' + rad + 'px) rotate(' + (-ang) + 'deg);animation-delay:' + (i * 0.03).toFixed(2) + 's"><b style="color:' + col(m[2]) + '">' + esc(nm(m[2])) + '</b>' + esc(m[3]) + '</div>';
+        var up = Math.random(); // 0 = ground, 1 = top
+        var y0 = Math.round(H * 0.42 - up * H * 0.78), r0 = Math.round(8 + up * up * 60 + up * 55), a0 = Math.round(Math.random() * 360);
+        h += '<div class="tw" style="--y:' + y0 + 'px;--y2:' + (y0 - Math.round(H * 0.22)) + 'px;--r:' + r0 + 'px;--r2:' + Math.round(r0 * 1.5 + 40) + 'px;--a:' + a0 + 'deg;--a2:' + (a0 + 900 + Math.round(up * 300)) + 'deg;animation-delay:' + (-Math.random() * 0.6).toFixed(2) + 's"><div class="vb"><b style="color:' + col(m[2]) + '">' + esc(nm(m[2])) + '</b>' + esc(m[3]) + '</div></div>';
       }
-      v.innerHTML = '<div class="vspin">' + h + '</div>';
+      v.innerHTML = h + '</div>';
       d.appendChild(v); d.classList.add('whirl');
-      setTimeout(function () { if (current()) go('games'); else go('players'); d.classList.add('out'); }, 2600);
+      if (window.FX) { FX.shake(d); setTimeout(function () { FX.shake(d); }, 900); setTimeout(function () { FX.shake(d); }, 1800); }
+      setTimeout(function () { v.classList.add('gone'); }, 2400);
+      setTimeout(function () { if (current()) go('games'); else go('players'); d.classList.add('out'); }, 2700);
       setTimeout(function () { d.remove(); }, 3100);
     }
     function showTitle() {
