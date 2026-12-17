@@ -186,26 +186,8 @@ button.opt:nth-of-type(2){animation-delay:.06s}button.opt:nth-of-type(3){animati
 
 .in-more{margin-top:10px;background:rgba(255,255,255,.18);color:#fff;border:1.5px solid rgba(255,255,255,.6);border-radius:999px;padding:10px 20px;font:inherit;font-weight:700;font-size:16px;opacity:0}.in-title.on .in-more{animation:fxup .5s 1.5s forwards}
 
-/* skip-to-game tornado */
-.intro.whirl .in-stage,.intro.whirl .in-title,.intro.whirl .in-skip,.intro.whirl .in-bg{transition:opacity .35s,transform .5s;opacity:0!important;transform:scale(.85);pointer-events:none}
-.intro.whirl{animation:storm 3s forwards}
-@keyframes storm{to{background:linear-gradient(180deg,#1b0f33,#3a2a5c 55%,#6b5a7a)}}
-.tornado{position:absolute;inset:0;pointer-events:none;overflow:hidden;perspective:700px;perspective-origin:50% 30%}
-.tn-funnel{position:absolute;left:50%;bottom:6%;width:330px;height:86%;transform:translateX(-50%);clip-path:polygon(0 0,100% 0,54% 100%,46% 100%);background:repeating-linear-gradient(100deg,rgba(255,255,255,.28) 0 10px,rgba(255,255,255,0) 10px 34px);filter:blur(3px);opacity:0;animation:funnelIn .6s forwards,funnelSpin .5s linear infinite}
-@keyframes funnelIn{to{opacity:1}}
-@keyframes funnelSpin{to{background-position:60px 0}}
-.tn-funnel{background-size:120px 100%}
-.tn-dust{position:absolute;left:50%;bottom:2%;width:260px;height:70px;transform:translateX(-50%);border-radius:50%;background:radial-gradient(rgba(255,255,255,.35),rgba(255,255,255,0) 70%);filter:blur(8px);animation:dust .4s ease-in-out infinite alternate}
-@keyframes dust{to{transform:translateX(-50%) scale(1.25,.8)}}
-.tn-stage{position:absolute;left:50%;top:50%;width:0;height:0;transform-style:preserve-3d}
-.tw{position:absolute;left:0;top:0;transform-style:preserve-3d;animation:twister 3s linear forwards}
-@keyframes twister{
-  0%{transform:translateY(var(--y)) rotateY(var(--a)) translateZ(var(--r)) rotateY(calc(var(--a) * -1));opacity:0}
-  12%{opacity:1}
-  100%{transform:translateY(var(--y2)) rotateY(var(--a2)) translateZ(var(--r2)) rotateY(calc(var(--a2) * -1));opacity:1}}
-.tornado .vb{position:absolute;left:0;top:0;transform:translate(-50%,-50%) scale(var(--s,1));max-width:120px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:#fff;color:var(--ink);font-size:12px;padding:4px 9px;border-radius:12px 12px 3px 12px;box-shadow:0 4px 14px rgba(0,0,0,.35)}
-.tornado .vb b{font-size:10px;margin-inline-end:4px}
-.tornado.gone{transition:opacity .35s,transform .35s;opacity:0;transform:scale(1.4)}
-.intro.out{animation:fxout .5s forwards}
-
-.explain{background:#fff;border:1.5px dashed #e2cfbf;border-radius:14px;padding:10px 12px;margin:0 0 10px;font-size:15px;line-height:1.5}.explain b{display:block;margin-bottom:2px}
+/* skip-to-game tornado (canvas in tornado.js) */
+.intro.whirl .in-stage,.intro.whirl .in-title,.intro.whirl .in-skip,.intro.whirl .in-bg{transition:opacity .3s;opacity:0!important;pointer-events:none}
+.tncv{position:absolute;inset:0;opacity:0;pointer-events:none}
+.intro.out{animation:fadeonly .45s forwards}
+@keyframes fadeonly{to{opacity:0}}
