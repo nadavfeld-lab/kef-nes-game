@@ -1,0 +1,650 @@
+/* כיף נס - המשחק! — family quiz built from the family chat.
+   All content is encrypted (AES-GCM). The key only travels in the secret link (#k=...). */
+(function () {
+  'use strict';
+  var $app = document.getElementById('app');
+  var B = null;           // decrypted bundle
+  var KEY = null;         // CryptoKey
+  var S = {};             // ui state
+  var LS = window.localStorage;
+  var mediaCache = {};
+  var POINTS = 10;
+
+  // ---------- utils ----------
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function b64u(s) { s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; var b = atob(s), a = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; }
+  function load(k, d) { try { var v = LS.getItem('kn_' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }
+  function save(k, v) { try { LS.setItem('kn_' + k, JSON.stringify(v)); } catch (e) { } }
+  function today() { var d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function month() { return today().slice(0, 7); }
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function weekId() { var d = new Date(); var day = (d.getDay() + 1) % 7; d.setDate(d.getDate() - day); return 'w' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()); } // week starts Saturday night/after Friday dinner
+  function hash(s) { var h = 2166136261; for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+  function rng(seed) { var a = hash(seed); return function () { a |= 0; a = a + 0x6D2B79F5 | 0; var t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+  function shuffle(a, r) { a = a.slice(); for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(r() * (i + 1)); var t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
+  function fmtD(d) { var p = d.split('-'); return (+p[2]) + '.' + (+p[1]) + '.' + p[0]; }
+  function nm(id) { return (B.names && B.names[id]) || id; }
+  function col(id) { return (B.colors && B.colors[id]) || '#999'; }
+  function toast(t) { var el = document.createElement('div'); el.className = 'toast'; el.textContent = t; document.body.appendChild(el); setTimeout(function () { el.remove(); }, 2600); }
+  function num(n) { return Number(n).toLocaleString('en-US'); }
+  var MONTHS = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
+
+  // ---------- crypto ----------
+  function getKeyStr() {
+    var m = /[#&]k=([A-Za-z0-9_-]+)/.exec(location.hash);
+    if (m) { save('key', m[1]); return m[1]; }
+    return load('key', null);
+  }
+  function decrypt(buf) {
+    var u = new Uint8Array(buf);
+    return crypto.subtle.decrypt({ name: 'AES-GCM', iv: u.slice(0, 12) }, KEY, u.slice(12));
+  }
+  function gunzip(buf) {
+    var ds = new DecompressionStream('gzip');
+    return new Response(new Blob([buf]).stream().pipeThrough(ds)).arrayBuffer();
+  }
+  function fetchEnc(path) {
+    return fetch(path, { cache: 'force-cache' }).then(function (r) { if (!r.ok) throw new Error('net ' + r.status); return r.arrayBuffer(); }).then(decrypt);
+  }
+  function mediaUrl(id, poster) {
+    var k = id + (poster ? 'p' : '');
+    if (!mediaCache[k]) {
+      var type = poster ? 'image/jpeg' : (B.media[id] === 'vid' ? 'video/mp4' : 'image/jpeg');
+      mediaCache[k] = fetchEnc('m/' + k + '.bin').then(function (b) { return URL.createObjectURL(new Blob([b], { type: type })); });
+    }
+    return mediaCache[k];
+  }
+  function fillMedia(root) {
+    (root || document).querySelectorAll('[data-mid]').forEach(function (el) {
+      var id = el.getAttribute('data-mid'), poster = el.hasAttribute('data-poster');
+      mediaUrl(id, poster).then(function (u) {
+        el.src = u;
+        if (el.tagName === 'VIDEO') {
+          mediaUrl(id, true).then(function (p) { el.poster = p; }).catch(function () { });
+        }
+      }).catch(function () { el.alt = 'לא נטען'; });
+    });
+  }
+
+  // ---------- backend (Google Apps Script) ----------
+  var REMOTE = { scores: [], questions: [], ok: false };
+  function apiOn() { return !!(B && B.api); }
+  function syncRemote() {
+    if (!apiOn()) return Promise.resolve();
+    return fetch(B.api + '?k=' + encodeURIComponent(B.apiKey) + '&a=all', { redirect: 'follow' })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { if (j && j.scores) { REMOTE = { scores: j.scores, questions: j.questions || [], ok: true }; flushOutbox(); } })
+      .catch(function () { });
+  }
+  function post(a, d) {
+    var box = load('outbox', []); box.push({ a: a, d: d }); save('outbox', box);
+    return flushOutbox();
+  }
+  var flushing = false;
+  function flushOutbox() {
+    if (!apiOn() || flushing) return Promise.resolve();
+    var box = load('outbox', []); if (!box.length) return Promise.resolve();
+    flushing = true;
+    var item = box[0];
+    return fetch(B.api, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ k: B.apiKey, a: item.a, d: item.d }), redirect: 'follow' })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { flushing = false; if (j && j.ok) { var b = load('outbox', []); b.shift(); save('outbox', b); if (item.a === 'score') REMOTE.scores.push(item.d); if (item.a === 'question') REMOTE.questions.push(item.d); return flushOutbox(); } })
+      .catch(function () { flushing = false; });
+  }
+  function allScores() {
+    var local = load('scores', []);
+    if (!REMOTE.ok) return local;
+    var seen = {}; var out = [];
+    REMOTE.scores.concat(local).forEach(function (s) { var id = s.id; if (seen[id]) return; seen[id] = 1; out.push(s); });
+    return out;
+  }
+  function familyQuestions() {
+    var local = load('myq', []);
+    var arr = REMOTE.ok ? REMOTE.questions.concat(local) : local;
+    var seen = {}, out = [];
+    arr.forEach(function (q) { if (!q || seen[q.id]) return; seen[q.id] = 1; try { var o = typeof q.opts === 'string' ? JSON.parse(q.opts) : q.opts; out.push({ id: q.id, g: 'family', lvl: q.kid === true || q.kid === 'TRUE' || q.kid === 'true' ? 'b' : 'a', q: q.q, opts: o, ok: +q.ok, hint: q.hint || 'אין רמז לשאלה הזאת 🙂', reveal: q.reveal || '', by: q.by, about: [] }); } catch (e) { } });
+    return out;
+  }
+
+  // ---------- players ----------
+  function player(id) { for (var i = 0; i < B.players.length; i++) if (B.players[i].id === id) return B.players[i]; return null; }
+  function isKid(id) { var p = player(id); return !!(p && p.kid); }
+  function current() { return load('me', null); }
+
+  // ---------- games ----------
+  var GAMES = [
+    { id: 'daily', ic: '☀️', t: 'השאלות של היום', d: 'סבב חדש כל יום, מכל הסוגים', kid: true },
+    { id: 'timeline', ic: '🕰️', t: 'ציר הזמן', d: 'ממקמים תמונות והודעות על ציר הזמן', kid: true },
+    { id: 'who', ic: '💬', t: 'מי כתב את זה?', d: 'ציטוטים אמיתיים מהצ\'אט' },
+    { id: 'pics', ic: '📸', t: 'תמונות וסרטונים', d: 'מי שלח ומתי זה צולם', kid: true },
+    { id: 'fun', ic: '😂', t: 'מצחיקים, טיולים וסלטים', d: 'הרגעים הכי משעשעים של המשפחה' },
+    { id: 'bday', ic: '🎂', t: 'ימי הולדת', d: 'של מי, ומתי חוגגים', kid: true },
+    { id: 'count', ic: '🔢', t: 'כמה?', d: 'מנחשים מספרים מהצ\'אט' },
+    { id: 'family', ic: '✍️', t: 'השאלות של המשפחה', d: 'שאלות שבני המשפחה הוסיפו', kid: true },
+    { id: 'weekly', ic: '🏆', t: 'האתגר השבועי', d: 'אותן שאלות לכולם. המנצח מוכרז בארוחת שישי', kid: true }
+  ];
+  function gameById(id) { for (var i = 0; i < GAMES.length; i++) if (GAMES[i].id === id) return GAMES[i]; }
+
+  function poolFor(game, kid) {
+    var Q = B.q;
+    var lv = function (q) { return kid ? (q.lvl === 'k' || q.lvl === 'b') : (q.lvl === 'a' || q.lvl === 'b'); };
+    var byG = function (gs) { return Q.filter(function (q) { return gs.indexOf(q.g) >= 0 && lv(q); }); };
+    if (game === 'who') return byG(['who']);
+    if (game === 'pics') return byG(['photo', 'media', 'kid']).filter(function (q) { return q.img || q.vid; });
+    if (game === 'fun') return byG(['fun', 'trip']);
+    if (game === 'bday') return byG(['bday']);
+    if (game === 'count') return byG(['count']);
+    if (game === 'family') return familyQuestions().filter(lv);
+    // daily / weekly: everything
+    return Q.filter(lv).concat(familyQuestions().filter(lv));
+  }
+  function seen() { return load('seen', {}); }
+  function markSeen(pid, qid) { var s = seen(); (s[pid] = s[pid] || {})[qid] = 1; save('seen', s); }
+
+  function pickRound(game, pids, n) {
+    var kid = pids.every(isKid) ? true : (pids.some(isKid) && pids.length === 1);
+    var anyKid = pids.some(isKid);
+    var pool = poolFor(game, kid);
+    if (anyKid && !kid) { pool = pool.concat(poolFor(game, true)); }
+    var seed = game === 'weekly' ? weekId() : (today() + '|' + game + '|' + pids.join(','));
+    var r = rng(seed);
+    var sn = seen();
+    var fresh = pool.filter(function (q) { return !pids.some(function (p) { return sn[p] && sn[p][q.id]; }); });
+    if (game === 'weekly') fresh = pool; // same for everyone
+    if (fresh.length < n) fresh = pool;
+    // weighting: funny & personal first, by game mix for daily
+    var scored = fresh.map(function (q) {
+      var w = (q.w || 1) + (q.fun ? 2 : 0);
+      pids.forEach(function (p) { if (q.about && q.about.indexOf(p) >= 0) w += 2; });
+      return { q: q, k: r() * w };
+    }).sort(function (a, b) { return b.k - a.k; }).map(function (x) { return x.q; });
+    var out = [];
+    if (game === 'daily' || game === 'weekly') {
+      var used = {};
+      var order = kid ? ['kid', 'photo', 'bday', 'kid', 'family', 'photo', 'kid', 'bday', 'photo', 'kid'] : ['who', 'photo', 'fun', 'media', 'when', 'who', 'trip', 'count', 'bday', 'fun', 'family'];
+      order.forEach(function (g) {
+        if (out.length >= n) return;
+        for (var i = 0; i < scored.length; i++) { var q = scored[i]; if (!used[q.id] && q.g === g) { used[q.id] = 1; out.push(q); return; } }
+      });
+      for (var i = 0; i < scored.length && out.length < n; i++) if (!used[scored[i].id]) { used[scored[i].id] = 1; out.push(scored[i]); }
+      // personal "which line did YOU write" question for adults
+      if (!kid && pids.length === 1 && n >= 3 && game === 'daily') {
+        var sq = selfQuote(pids[0], r); if (sq) out[Math.min(2, out.length - 1)] = sq;
+      }
+    } else out = scored.slice(0, n);
+    return shuffle(out, r).map(function (q) { return prepare(q, pids, r); });
+  }
+  function selfQuote(pid, r) {
+    var mine = B.q.filter(function (q) { return q.g === 'who' && q.about[0] === pid; });
+    var other = B.q.filter(function (q) { return q.g === 'who' && q.about[0] !== pid; });
+    if (mine.length < 1 || other.length < 3) return null;
+    var m = mine[Math.floor(r() * mine.length)];
+    var os = shuffle(other, r).slice(0, 3);
+    var arr = shuffle([m].concat(os), r);
+    return { id: 'self-' + m.id, g: 'self', lvl: 'a', q: 'איזה מהמשפטים האלה כתבת את/ה?', opts: arr.map(function (x) { return x.quote.length > 90 ? x.quote.slice(0, 88) + '…' : x.quote; }), ok: arr.indexOf(m), hint: m.hint, ctx: m.ctx, about: [pid], fun: true };
+  }
+  function prepare(q, pids, r) {
+    q = JSON.parse(JSON.stringify(q));
+    var who = pids.length === 1 ? pids[0] : null;
+    if (q.selfq && who && q.about && q.about[0] === who) q.q = q.selfq;
+    if (q.kidq === 'born') {
+      var p = player(who || pids[0]);
+      var born = p && p.born;
+      if (born) {
+        q.opts = ['לפני שנולדתי 👶', 'אחרי שנולדתי 🧒'];
+        q.ok = q.date < born ? 0 : 1;
+        if (!who) q.q = q.q.replace('לפני שנולדת', 'לפני שנולד/ה ' + nm(pids[0])).replace('שנולדת', 'ש' + nm(pids[0]) + ' נולד/ה');
+      } else {
+        var y = +q.date.slice(0, 4);
+        var ys = [y - 1, y, y + 1].filter(function (v) { return v <= new Date().getFullYear(); });
+        q.opts = ys.map(String); q.ok = ys.indexOf(y);
+      }
+    }
+    return q;
+  }
+
+  // ---------- speech ----------
+  function heVoice() { var v = window.speechSynthesis ? speechSynthesis.getVoices() : []; for (var i = 0; i < v.length; i++) if (/^he|iw/i.test(v[i].lang)) return v[i]; return null; }
+  function speak(t) {
+    if (!window.speechSynthesis) { toast('אין הקראה בדפדפן הזה'); return; }
+    speechSynthesis.cancel();
+    var u = new SpeechSynthesisUtterance(t); u.lang = 'he-IL'; u.rate = 0.95; var v = heVoice(); if (v) u.voice = v;
+    speechSynthesis.speak(u);
+    if (!v && !S.voiceWarned) setTimeout(function () { S.voiceWarned = true; if (!heVoice()) toast('אם לא שומעים: צריך להתקין קול עברי בהגדרות הטלפון'); }, 1500);
+  }
+  if (window.speechSynthesis) speechSynthesis.onvoiceschanged = function () { };
+
+  // ---------- render helpers ----------
+  function render(html) { $app.innerHTML = html; window.scrollTo(0, 0); fillMedia($app); }
+  function top(backTo, right) { return '<div class="top">' + (backTo ? '<button class="back" data-go="' + backTo + '">→ חזרה</button>' : '<span></span>') + (right || '') + '</div>'; }
+  function meChip() { var me = current(); var t = S.shared && S.shared.length > 1 ? S.shared.map(nm).join(' + ') : (me ? nm(me) : 'מי משחק?'); return '<button class="chip" data-go="players">👤 ' + esc(t) + '</button>'; }
+  function mediaTag(q, cls) {
+    if (q.img) return '<div class="mediawrap"><img class="media ' + (cls || '') + '" data-mid="' + q.img + '" alt=""></div>';
+    if (q.vid) return '<div class="mediawrap"><video class="media" data-mid="' + q.vid + '" controls playsinline preload="metadata"></video></div>';
+    return '';
+  }
+  function chatCtx(i, extra, mark) {
+    if (i == null || !B.msgs[i]) return '';
+    var a = Math.max(0, i - 3), b = Math.min(B.msgs.length - 1, i + 3 + (extra || 0));
+    var h = '<div class="chat"><h4>💬 מהצ\'אט · ' + fmtD(B.msgs[i][0]) + '</h4>';
+    var lastD = B.msgs[i][0];
+    for (var k = a; k <= b; k++) {
+      var m = B.msgs[k];
+      if (m[0] !== lastD) { h += '<div class="mut small" style="text-align:center">' + fmtD(m[0]) + '</div>'; lastD = m[0]; }
+      var media = m[4] ? (B.media[B.fileIds[m[4]]] ? (B.media[B.fileIds[m[4]]] === 'vid' ? '<video class="media" style="max-height:220px;margin-top:4px" data-mid="' + B.fileIds[m[4]] + '" controls playsinline preload="none"></video>' : '<img class="media" style="max-height:220px;margin-top:4px" data-mid="' + B.fileIds[m[4]] + '">') : '<div class="small mut">' + (/^VID/.test(m[4]) ? '🎬 סרטון' : /^PTT|AUD/.test(m[4]) ? '🎤 הודעה קולית' : '📷 תמונה') + '</div>') : '';
+      h += '<div class="bub' + (k === i && mark !== false ? ' hl' : '') + '"><div class="who" style="color:' + col(m[2]) + '">' + esc(nm(m[2])) + '<span class="tm">' + m[1] + '</span></div>' + esc(m[3]) + media + '</div>';
+    }
+    h += '</div>';
+    if (b < B.msgs.length - 1 && (extra || 0) < 40) h += '<button class="btn ghost" data-act="more">⬇️ המשך השיחה</button>';
+    return h;
+  }
+
+  // ---------- screens ----------
+  function home() {
+    S.screen = 'home';
+    var me = current();
+    var nextB = nextBirthday();
+    render(
+      '<div class="hero"><div class="big">🎉</div><h1>כיף נס</h1><p style="font-size:22px;font-weight:800">המשחק!</p><p class="small">' + num(B.stats.total) + ' הודעות · ' + num(B.stats.photos) + ' תמונות · ' + B.stats.years + ' שנים של משפחה</p></div>' +
+      '<div class="row" style="justify-content:space-between;margin-bottom:6px">' + meChip() + '<span class="mut small">' + fmtD(today()) + '</span></div>' +
+      (nextB ? '<div class="card" style="padding:12px 14px">🎂 <b>' + esc(nextB.t) + '</b></div>' : '') +
+      '<button class="btn" data-go="' + (me ? 'games' : 'players') + '">▶️ שחקו</button>' +
+      '<button class="btn sec" data-go="board">🏆 לוח התוצאות</button>' +
+      '<button class="btn sec" data-go="stats">📊 הצ\'אט במספרים</button>' +
+      '<button class="btn sec" data-go="add">✍️ הוספת שאלה</button>' +
+      (!apiOn() ? '<div class="banner">גרסת בדיקה: התוצאות נשמרות כרגע רק בטלפון הזה. הלוח המשפחתי יתחבר בקרוב.</div>' : '')
+    );
+  }
+  function nextBirthday() {
+    var t = new Date(); t.setHours(0, 0, 0, 0); var best = null;
+    Object.keys(B.bday).forEach(function (p) {
+      var b = B.bday[p]; var d = new Date(t.getFullYear(), b[0] - 1, b[1]); if (d < t) d.setFullYear(t.getFullYear() + 1);
+      var days = Math.round((d - t) / 864e5); if (!best || days < best.days) best = { p: p, days: days, b: b };
+    });
+    if (!best || best.days > 30) return null;
+    var who = nm(best.p);
+    return { t: best.days === 0 ? 'היום יום ההולדת של ' + who + '! מזל טוב 🥳' : best.days === 1 ? 'מחר יום ההולדת של ' + who + '!' : 'עוד ' + best.days + ' ימים יום ההולדת של ' + who + ' (' + best.b[1] + '.' + best.b[0] + ')' };
+  }
+
+  function players() {
+    S.screen = 'players';
+    var mode = S.pmode || 'solo';
+    var me = current();
+    var h = top('home') + '<h2>מי משחק?</h2>' +
+      '<div class="tabs"><button class="' + (mode === 'solo' ? 'on' : '') + '" data-act="pmode" data-v="solo">שחקן אחד</button><button class="' + (mode === 'shared' ? 'on' : '') + '" data-act="pmode" data-v="shared">משחק משותף</button></div>';
+    if (mode === 'solo') {
+      B.households.forEach(function (hh) {
+        h += '<div class="hh">' + esc(hh.name) + '</div>';
+        hh.members.forEach(function (id) {
+          var p = player(id); if (!p || p.noplay) return;
+          h += '<button class="pl ' + (me === id && !(S.shared && S.shared.length > 1) ? 'on' : '') + '" data-act="pick" data-v="' + id + '"><span class="dot" style="background:' + col(id) + '"></span>' + esc(nm(id)) + (p.kid ? '<span class="age">' + p.age + '</span>' : '') + '</button>';
+        });
+      });
+    } else {
+      h += '<p class="mut">משחקים כמה ביחד מטלפון אחד, בתורות. בוחרים משפחה ואז מי משתתף.</p>';
+      var sel = S.sharedSel || [];
+      B.households.forEach(function (hh, i) {
+        var ms = hh.members.filter(function (id) { var p = player(id); return p && !p.noplay; });
+        if (ms.length < 2) return;
+        var open = S.hh === i;
+        h += '<button class="pl ' + (open ? 'on' : '') + '" data-act="hh" data-v="' + i + '">👨‍👩‍👧 ' + esc(hh.name) + '<span class="age">' + ms.map(nm).join(', ') + '</span></button>';
+        if (open) {
+          ms.forEach(function (id) {
+            var on = sel.indexOf(id) >= 0;
+            h += '<button class="pl ' + (on ? 'on' : '') + '" style="margin-inline-start:22px;width:calc(100% - 22px)" data-act="tog" data-v="' + id + '">' + (on ? '✅ ' : '⬜ ') + esc(nm(id)) + '</button>';
+          });
+        }
+      });
+      h += '<button class="btn" data-act="sharedgo" ' + (sel.length < 2 ? 'disabled' : '') + '>יאללה, משחקים יחד (' + sel.length + ')</button>';
+    }
+    render(h);
+  }
+
+  function games() {
+    S.screen = 'games';
+    var pids = activePids();
+    var kid = pids.every(isKid);
+    var len = S.len || load('len', 5);
+    var h = top('home', meChip()) + '<h2>מה משחקים?</h2>' +
+      '<div class="row" style="margin-bottom:10px"><span class="mut">כמה שאלות:</span>' + [3, 5, 10].map(function (n) { return '<button class="chip ' + (len === n ? 'on' : '') + '" data-act="len" data-v="' + n + '">' + n + '</button>'; }).join('') + '</div>';
+    var sc = allScores().filter(function (s) { return s.m === month(); });
+    GAMES.forEach(function (g) {
+      if (kid && !g.kid) return;
+      if (g.id === 'family' && !poolFor('family', kid).length) return;
+      var rk = rankIn(sc.filter(function (s) { return s.g === g.id; }), pids[0]);
+      var playedToday = load('played', {})[today() + g.id + pids.join(',')];
+      h += '<button class="game" data-act="play" data-v="' + g.id + '"><span class="ic">' + g.ic + '</span><span><b>' + g.t + (playedToday ? ' ✔️' : '') + '</b><span>' + g.d + '</span></span>' + (rk ? '<span class="rk">מקום<br><b style="font-size:18px;color:var(--ink)">' + rk + '</b></span>' : '') + '</button>';
+    });
+    render(h);
+  }
+  function rankIn(scores, pid) {
+    var t = {}; scores.forEach(function (s) { t[s.p] = (t[s.p] || 0) + (+s.pts); });
+    var arr = Object.keys(t).sort(function (a, b) { return t[b] - t[a]; });
+    var i = arr.indexOf(pid); return i >= 0 ? i + 1 : null;
+  }
+  function activePids() { return S.shared && S.shared.length > 1 ? S.shared : [current()]; }
+
+  // ---------- quiz ----------
+  function startGame(gid) {
+    var pids = activePids(); var n = S.len || load('len', 5);
+    if (gid === 'timeline') return startTimeline(pids, n);
+    var qs;
+    if (pids.length > 1) {
+      var per = pids.map(function (p) { return pickRound(gid, [p], n); });
+      qs = []; for (var k = 0; k < n; k++) per.forEach(function (arr) { if (arr[k]) qs.push(arr[k]); });
+      if (qs.length % pids.length) qs = qs.slice(0, qs.length - (qs.length % pids.length));
+    } else qs = pickRound(gid, pids, n);
+    if (!qs.length) { toast('אין עדיין שאלות כאן'); return; }
+    S.R = { g: gid, pids: pids, qs: qs, i: 0, pts: {}, max: 0, hint: false, ans: null, more: 0, log: [] };
+    pids.forEach(function (p) { S.R.pts[p] = 0; });
+    question();
+  }
+  function question() {
+    S.screen = 'q';
+    var R = S.R, q = R.qs[R.i], p = R.pids[R.i % R.pids.length];
+    var kid = isKid(p);
+    var h = top('games', '<span class="mut">' + (R.i + 1) + ' / ' + R.qs.length + '</span>') +
+      '<div class="prog"><i style="width:' + (100 * R.i / R.qs.length) + '%"></i></div>' +
+      (R.pids.length > 1 ? '<div class="turn"><span class="dot" style="background:' + col(p) + '"></span>התור של ' + esc(nm(p)) + '</div>' : '') +
+      '<div class="' + (kid ? 'kid' : '') + '">' + mediaTag(q) +
+      (q.quote ? '<div class="quote">"' + esc(q.quote) + '"</div>' : '') +
+      '<div class="qtext">' + esc(q.q) + '</div>' +
+      '<div class="tools"><button class="tool" data-act="speak">🔊 הקראה</button><button class="tool ' + (R.hint ? 'used' : '') + '" data-act="hint">💡 רמז (חצי נקודות)</button></div>' +
+      (R.hint ? '<div class="hintbox">💡 ' + esc(q.hint) + '</div>' : '') +
+      q.opts.map(function (o, k) { return '<button class="opt" data-act="ans" data-v="' + k + '">' + esc(o) + '</button>'; }).join('') + '</div>';
+    render(h);
+    if (kid && !R.spoken) { R.spoken = true; setTimeout(function () { speakQ(); }, 400); }
+  }
+  function speakQ() { var q = S.R.qs[S.R.i]; speak((q.quote ? q.quote + '. ' : '') + q.q + '. ' + q.opts.join('. ')); }
+  function answer(k) {
+    var R = S.R, q = R.qs[R.i], p = R.pids[R.i % R.pids.length];
+    var right = k === q.ok; var pts = right ? (R.hint ? POINTS / 2 : POINTS) : 0;
+    R.pts[p] += pts; R.max += POINTS; R.ans = k; R.more = 0;
+    R.log.push({ p: p, q: q.id, ok: right });
+    markSeen(p, q.id);
+    reveal();
+  }
+  function reveal() {
+    S.screen = 'reveal';
+    var R = S.R, q = R.qs[R.i], p = R.pids[R.i % R.pids.length], k = R.ans, right = k === q.ok, kid = isKid(p);
+    var em = right ? (R.hint ? '👍' : '🎉') : '🙈';
+    var title = right ? (kid ? 'כל הכבוד ' + nm(p) + '!' : (R.hint ? 'נכון, עם רמז' : 'נכון!')) : (kid ? 'כמעט!' : 'לא הפעם');
+    var h = top('games', '<span class="mut">' + (R.i + 1) + ' / ' + R.qs.length + '</span>') +
+      '<div class="res"><div class="em">' + em + '</div><h2>' + esc(title) + '</h2><div class="mut">' + (right ? '+' + (R.hint ? POINTS / 2 : POINTS) + ' נקודות' : 'התשובה: ' + esc(q.opts[q.ok])) + '</div></div>' +
+      '<div class="' + (kid ? 'kid' : '') + '">' + q.opts.map(function (o, j) { return '<div class="opt ' + (j === q.ok ? 'ok' : (j === k ? 'bad' : '')) + '">' + esc(o) + '</div>'; }).join('') + '</div>' +
+      (q.reveal ? '<div class="reveal">' + esc(q.reveal) + '</div>' : '') +
+      (q.ctx != null ? chatCtx(q.ctx, R.more) : '') +
+      '<button class="btn" data-act="next">' + (R.i + 1 < R.qs.length ? 'לשאלה הבאה ←' : 'לסיכום ←') + '</button>';
+    render(h);
+    if (kid) speak(title + (right ? '' : '. התשובה: ' + q.opts[q.ok]));
+  }
+  function next() {
+    var R = S.R; R.i++; R.hint = false; R.ans = null; R.spoken = false;
+    if (R.i < R.qs.length) return question();
+    finish();
+  }
+  function finish() {
+    var R = S.R; var per = R.max / R.pids.length;
+    var scores = load('scores', []);
+    var played = load('played', {}); played[today() + R.g + R.pids.join(',')] = 1; save('played', played);
+    R.pids.forEach(function (p) {
+      var s = { id: p + '-' + Date.now() + '-' + Math.floor(Math.random() * 1e4), p: p, g: R.g, pts: R.pts[p], max: per, m: month(), d: today(), shared: R.pids.length > 1 ? 1 : 0 };
+      scores.push(s); post('score', s);
+    });
+    save('scores', scores);
+    S.screen = 'score';
+    var sc = allScores().filter(function (s) { return s.m === month() && s.g === R.g; });
+    var h = top('games') + '<div class="res"><div class="em">🏁</div><h2>סוף הסבב!</h2><div class="mut">' + esc(gameById(R.g).t) + '</div></div>';
+    h += '<div class="card">' + R.pids.map(function (p) { var rk = rankIn(sc, p); return '<div class="lb"><span class="dot" style="background:' + col(p) + '"></span><span class="nm">' + esc(nm(p)) + '</span><span class="pt">' + R.pts[p] + ' / ' + per + '</span></div>' + (rk ? '<div class="mut small" style="padding:0 4px 6px">מקום ' + rk + ' החודש במשחק הזה</div>' : ''); }).join('') + '</div>';
+    if (R.pids.length > 1) { var best = R.pids.slice().sort(function (a, b) { return R.pts[b] - R.pts[a]; })[0]; h += '<div class="trophy">👑 המנצח/ת בסבב: <b>' + esc(nm(best)) + '</b></div>'; }
+    h += '<button class="btn" data-act="play" data-v="' + R.g + '">עוד סבב</button><button class="btn sec" data-go="games">משחק אחר</button><button class="btn sec" data-go="board">לוח התוצאות</button>';
+    render(h);
+  }
+
+  // ---------- timeline game ----------
+  function startTimeline(pids, n) {
+    var kid = pids.every(isKid);
+    var r = rng(today() + '|tl|' + pids.join(','));
+    var cards = B.cards.filter(function (c) { return kid ? c.k !== 'quote' : true; });
+    var sn = seen();
+    var fresh = cards.filter(function (c) { return !pids.some(function (p) { return sn[p] && sn[p]['tl' + c.date + (c.id || c.ctx)]; }); });
+    if (fresh.length < n + 1) fresh = cards;
+    // mix: at least half media cards
+    var media = shuffle(fresh.filter(function (c) { return c.k !== 'quote'; }), r), quotes = shuffle(fresh.filter(function (c) { return c.k === 'quote'; }), r);
+    var deck = [];
+    while (deck.length < n + 1 && (media.length || quotes.length)) {
+      if (media.length && (deck.length % 3 !== 2 || !quotes.length)) deck.push(media.shift()); else deck.push(quotes.shift());
+    }
+    // avoid identical dates
+    var line = [deck[0]]; var rest = deck.slice(1).filter(function (c) { return c.date !== deck[0].date; });
+    S.T = { pids: pids, line: line, deck: rest.slice(0, n), i: 0, pts: {}, max: 0, hint: false, last: null, more: 0 };
+    pids.forEach(function (p) { S.T.pts[p] = 0; });
+    timeline();
+  }
+  function cardThumb(c) {
+    if (c.k === 'img') return '<img data-mid="' + c.id + '" alt="">';
+    if (c.k === 'vid') return '<img data-mid="' + c.id + '" data-poster alt="">';
+    return '<span style="font-size:28px;width:64px;text-align:center">💬</span>';
+  }
+  function cardBig(c) {
+    if (c.k === 'img') return '<img class="media" data-mid="' + c.id + '" alt="">';
+    if (c.k === 'vid') return '<video class="media" data-mid="' + c.id + '" controls playsinline preload="metadata"></video>';
+    return '<div class="quote">"' + esc(c.x) + '"<div class="small mut" style="margin-top:6px">— ' + esc(nm(c.s)) + '</div></div>';
+  }
+  function cardLabel(c) { return c.k === 'quote' ? esc(c.x) : (c.cap ? esc(c.cap) : (c.k === 'vid' ? 'סרטון' : 'תמונה') + ' מ' + esc(nm(c.s))); }
+  function timeline() {
+    S.screen = 'tl';
+    var T = S.T, c = T.deck[T.i], p = T.pids[T.i % T.pids.length];
+    var line = T.line.slice().sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+    var h = top('games', '<span class="mut">' + (T.i + 1) + ' / ' + T.deck.length + '</span>') + '<div class="prog"><i style="width:' + (100 * T.i / T.deck.length) + '%"></i></div>' +
+      (T.pids.length > 1 ? '<div class="turn"><span class="dot" style="background:' + col(p) + '"></span>התור של ' + esc(nm(p)) + '</div>' : '') +
+      '<div class="cur">' + cardBig(c) + '<div class="qtext" style="font-size:18px;margin:8px 0 4px">איפה זה על ציר הזמן? בחרו מקום ⬇️</div>' +
+      '<div class="tools"><button class="tool" data-act="tlspeak">🔊 הקראה</button><button class="tool ' + (T.hint ? 'used' : '') + '" data-act="tlhint">💡 רמז (חצי נקודות)</button></div>' +
+      (T.hint ? '<div class="hintbox">💡 ' + (c.k === 'quote' ? 'נכתב ב' + MONTHS[+c.date.slice(5, 7) - 1] + ', ונשלח על ידי ' + esc(nm(c.s)) : 'צולם ב' + MONTHS[+c.date.slice(5, 7) - 1] + (c.cap ? ' · "' + esc(c.cap.slice(0, 50)) + '"' : '')) + '</div>' : '') + '</div>' +
+      '<div class="tl">';
+    for (var k = 0; k <= line.length; k++) {
+      var lbl = k === 0 ? 'לפני ' + line[0].date.slice(0, 4) : k === line.length ? 'אחרי ' + line[k - 1].date.slice(0, 4) : 'בין ' + line[k - 1].date.slice(0, 4) + ' ל-' + line[k].date.slice(0, 4);
+      h += '<button class="slot" data-act="place" data-v="' + k + '">📍 כאן · ' + lbl + '</button>';
+      if (k < line.length) h += '<div class="tc"><span class="yr">' + line[k].date.slice(0, 4) + '</span>' + cardThumb(line[k]) + '<span class="tx">' + cardLabel(line[k]) + '</span></div>';
+    }
+    h += '</div>';
+    render(h);
+  }
+  function place(k) {
+    var T = S.T, c = T.deck[T.i], p = T.pids[T.i % T.pids.length];
+    var line = T.line.slice().sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+    var lo = k === 0 ? '0000' : line[k - 1].date, hi = k === line.length ? '9999' : line[k].date;
+    var right = c.date >= lo && c.date <= hi;
+    var pts = right ? (T.hint ? POINTS / 2 : POINTS) : 0;
+    T.pts[p] += pts; T.max += POINTS;
+    markSeen(p, 'tl' + c.date + (c.id || c.ctx));
+    T.line.push(c); T.last = { c: c, right: right }; T.more = 0;
+    tlReveal();
+  }
+  function tlReveal() {
+    S.screen = 'tlr';
+    var T = S.T, c = T.last.c, right = T.last.right;
+    var line = T.line.slice().sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+    var h = top('games', '<span class="mut">' + (T.i + 1) + ' / ' + T.deck.length + '</span>') +
+      '<div class="res"><div class="em">' + (right ? '🎯' : '🙈') + '</div><h2>' + (right ? 'בול במקום!' : 'לא בדיוק') + '</h2><div class="mut">' + fmtD(c.date) + (right ? ' · +' + (T.hint ? POINTS / 2 : POINTS) + ' נקודות' : '') + '</div></div>' +
+      '<div class="tl">' + line.map(function (x) { return '<div class="tc ' + (x === c ? (right ? 'new' : 'wrong') : '') + '" style="margin:6px 0"><span class="yr">' + x.date.slice(0, 4) + '</span>' + cardThumb(x) + '<span class="tx">' + cardLabel(x) + '</span></div>'; }).join('') + '</div>' +
+      chatCtx(c.ctx, T.more) +
+      '<button class="btn" data-act="tlnext">' + (T.i + 1 < T.deck.length ? 'לכרטיס הבא ←' : 'לסיכום ←') + '</button>';
+    render(h);
+  }
+  function tlNext() {
+    var T = S.T; T.i++; T.hint = false;
+    if (T.i < T.deck.length) return timeline();
+    S.R = { g: 'timeline', pids: T.pids, pts: T.pts, max: T.max };
+    finish();
+  }
+
+  // ---------- leaderboard ----------
+  function board() {
+    S.screen = 'board';
+    var all = allScores(); var m = S.bm || month();
+    var months = {}; all.forEach(function (s) { months[s.m] = 1; }); months[month()] = 1;
+    var ms = Object.keys(months).sort().reverse();
+    var gsel = S.bg || 'all';
+    var sc = all.filter(function (s) { return s.m === m && (gsel === 'all' || s.g === gsel); });
+    var h = top('home') + '<h2>🏆 לוח התוצאות</h2>';
+    h += '<div class="row" style="margin-bottom:8px">' + ms.slice(0, 6).map(function (x) { return '<button class="chip ' + (x === m ? 'on' : '') + '" data-act="bm" data-v="' + x + '">' + MONTHS[+x.slice(5) - 1] + ' ' + x.slice(2, 4) + '</button>'; }).join('') + '</div>';
+    h += '<div class="row" style="margin-bottom:10px"><button class="chip ' + (gsel === 'all' ? 'on' : '') + '" data-act="bg" data-v="all">הכל</button>' + GAMES.map(function (g) { return '<button class="chip ' + (gsel === g.id ? 'on' : '') + '" data-act="bg" data-v="' + g.id + '">' + g.ic + ' ' + g.t + '</button>'; }).join('') + '</div>';
+    h += lbCard('מבוגרים', sc.filter(function (s) { return !isKid(s.p); })) + lbCard('ילדים', sc.filter(function (s) { return isKid(s.p); }));
+    // cumulative history
+    var tot = {}; all.forEach(function (s) { tot[s.p] = (tot[s.p] || 0) + (+s.pts); });
+    var winners = ms.filter(function (x) { return x < month(); }).map(function (x) { var t = {}; all.forEach(function (s) { if (s.m === x && !isKid(s.p)) t[s.p] = (t[s.p] || 0) + (+s.pts); }); var w = Object.keys(t).sort(function (a, b) { return t[b] - t[a]; })[0]; return w ? MONTHS[+x.slice(5) - 1] + ': ' + nm(w) : null; }).filter(Boolean);
+    h += '<div class="card"><h3>📚 היסטוריה מצטברת</h3>' + (Object.keys(tot).length ? Object.keys(tot).sort(function (a, b) { return tot[b] - tot[a]; }).map(function (p, i) { return '<div class="lb"><span class="pos">' + (i + 1) + '</span><span class="nm">' + esc(nm(p)) + '</span><span class="pt">' + num(tot[p]) + '</span></div>'; }).join('') : '<div class="mut">עוד אין תוצאות. מתחילים לשחק!</div>') +
+      (winners.length ? '<div class="mut small" style="margin-top:8px">אלופי החודשים: ' + esc(winners.join(' · ')) + '</div>' : '') + '</div>';
+    h += '<div class="trophy"><b>🏆 הגביע הנודד</b><div class="small">כל שישי בארוחה המשפחתית: מי שמוביל/ה באתגר השבועי (מבוגר וילד) מקבל/ת את הגביע לשבוע. התוצאות מתאפסות בתחילת כל חודש, וההיסטוריה נשמרת.</div></div>';
+    if (!apiOn()) h += '<div class="banner">כרגע הלוח מציג רק את מי ששיחק בטלפון הזה.</div>';
+    render(h);
+  }
+  function lbCard(title, sc) {
+    var t = {}, n = {}; sc.forEach(function (s) { t[s.p] = (t[s.p] || 0) + (+s.pts); n[s.p] = (n[s.p] || 0) + 1; });
+    var arr = Object.keys(t).sort(function (a, b) { return t[b] - t[a]; });
+    var medal = ['🥇', '🥈', '🥉'];
+    return '<div class="card"><h3>' + title + '</h3>' + (arr.length ? arr.map(function (p, i) { return '<div class="lb"><span class="pos">' + (medal[i] || (i + 1)) + '</span><span class="dot" style="background:' + col(p) + '"></span><span class="nm">' + esc(nm(p)) + '</span><span class="mut small">' + n[p] + ' סבבים</span><span class="pt">' + num(t[p]) + '</span></div>'; }).join('') : '<div class="mut">עוד אין תוצאות החודש</div>') + '</div>';
+  }
+
+  // ---------- stats ----------
+  function stats() {
+    S.screen = 'stats';
+    var st = B.stats, P = B.people;
+    var h = top('home') + '<h2>📊 הצ\'אט במספרים</h2>' +
+      '<div class="grid2" style="margin-bottom:12px"><div class="stat"><b>' + num(st.total) + '</b><span>הודעות</span></div><div class="stat"><b>' + num(st.photos) + '</b><span>תמונות</span></div><div class="stat"><b>' + num(st.videos) + '</b><span>סרטונים</span></div><div class="stat"><b>' + num(st.activeDays) + '</b><span>ימים פעילים</span></div></div>';
+    h += '<div class="card"><h3>👥 כל אחד והסיפור שלו</h3><div class="mut small">לוחצים על שם בשביל כל הפרטים</div>' +
+      Object.keys(P).sort(function (a, b) { return P[b].n - P[a].n; }).map(function (p) { return '<button class="person" data-act="person" data-v="' + p + '"><span class="dot" style="background:' + col(p) + ';width:14px;height:14px"></span><span><span class="nm">' + esc(P[p].name) + '</span><br><span class="ttl">' + esc(P[p].title) + '</span></span><span class="n">' + num(P[p].n) + '</span></button>'; }).join('') + '</div>';
+    h += '<div class="card"><h3>🧒 הילדים בצ\'אט</h3>' + Object.keys(B.kids).map(function (k) { var x = B.kids[k]; return '<button class="person" data-act="kid" data-v="' + k + '"><span class="dot" style="background:' + col(k) + ';width:14px;height:14px"></span><span><span class="nm">' + esc(x.name) + '</span><br><span class="ttl">' + esc(x.nicks.slice(0, 3).join(' · ')) + '</span></span><span class="n">' + x.mentions + ' אזכורים</span></button>'; }).join('') + '</div>';
+    // years
+    var ys = st.byYear, mx = Math.max.apply(null, ys.map(function (y) { return y[1]; })); var sy = S.year || ys[ys.length - 1][0];
+    h += '<div class="card"><h3>📅 שנה אחרי שנה</h3><div class="mut small">לוחצים על עמודה</div><div class="cols">' + ys.map(function (y) { return '<button class="' + (y[0] === sy ? 'on' : '') + '" data-act="year" data-v="' + y[0] + '" style="height:' + Math.max(3, 100 * y[1] / mx) + '%"></button>'; }).join('') + '</div><div class="colx">' + ys.map(function (y) { return '<span>' + String(y[0]).slice(2) + '</span>'; }).join('') + '</div>';
+    var yd = B.years[sy]; if (yd) h += '<h3 style="margin-top:10px">שנת ' + sy + '</h3>' + fact('הודעות', num(yd.n)) + fact('תמונות / סרטונים', yd.img || yd.vid ? num(yd.img) + ' / ' + num(yd.vid) : 'לא בארכיון') + fact('כתב/ה הכי הרבה', esc(nm(yd.top)) + ' (' + num(yd.topN) + ')') + fact('יום השיא', fmtD(yd.peak) + ' · ' + yd.peakN + ' הודעות') + (yd.peakI != null ? '<button class="btn ghost" data-act="peek" data-v="' + yd.peakI + '">מה קרה ביום השיא? 👀</button>' : '');
+    h += '</div>';
+    // hours
+    var hm = Math.max.apply(null, st.hours);
+    h += '<div class="card"><h3>🕐 מתי כותבים?</h3><div class="cols" style="height:90px">' + st.hours.map(function (v, i) { return '<button style="height:' + Math.max(3, 100 * v / hm) + '%" title="' + i + '"></button>'; }).join('') + '</div><div class="colx">' + st.hours.map(function (v, i) { return '<span>' + (i % 3 === 0 ? i : '') + '</span>'; }).join('') + '</div><div class="mut small">הכי עמוס: 12:00 בצהריים. הכי שקט: 3 לפנות בוקר.</div></div>';
+    // weekday
+    var wd = st.weekday, wm = Math.max.apply(null, wd.map(function (x) { return x[1]; }));
+    h += '<div class="card"><h3>📆 ימים בשבוע</h3><div class="bars">' + wd.map(function (x) { return '<div class="b"><span class="l">' + x[0] + '</span><span class="t"><i class="bar" style="width:' + (100 * x[1] / wm) + '%"></i></span><span class="v">' + num(x[1]) + '</span></div>'; }).join('') + '</div><div class="mut small">שישי ושבת מובילים. ארוחות שישי עושות את שלהן 🍲</div></div>';
+    // pairs
+    h += '<div class="card"><h3>🔗 מי מדבר עם מי</h3><div class="mut small">כמה פעמים אחד ענה לשני תוך רבע שעה</div>' + B.pairs.map(function (x) { return '<div class="lb"><span class="nm">' + esc(x[0]) + ' ↔ ' + esc(x[1]) + '</span><span class="pt">' + num(x[2]) + '</span></div>'; }).join('') + '</div>';
+    // insights
+    h += '<div class="card"><h3>✨ תובנות</h3>' + B.insights.map(function (x) { return '<div class="fact"><span style="font-size:22px">' + x[0] + '</span><span>' + esc(x[1]) + '</span></div>'; }).join('') + '</div>';
+    // awards
+    h += '<div class="card"><h3>🏅 פרסי הצ\'אט</h3>' + B.awards.map(function (a) { return '<div class="award"><b>' + esc(a[1]) + '</b><span class="mut small">' + esc(a[2]) + '</span><br><span class="pillname" style="background:' + col(a[0]) + '">' + esc(nm(a[0])) + '</span></div>'; }).join('') + '</div>';
+    h += '<div class="card"><h3>😀 האימוג\'ים של המשפחה</h3><div style="font-size:26px">' + st.emojiTop.map(function (e) { return e[0]; }).join(' ') + '</div><div class="mut small">' + num(st.emojiTotal) + ' אימוג\'ים בסך הכל. ❤️ במקום הראשון עם ' + num(st.emojiTop[0][1]) + '</div></div>';
+    render(h);
+  }
+  function fact(k, v) { return '<div class="fact"><span class="k">' + k + '</span><span class="v">' + v + '</span></div>'; }
+  function person(p) {
+    S.screen = 'person';
+    var x = B.people[p];
+    var h = top('stats') + '<div class="hero" style="background:linear-gradient(135deg,' + col(p) + ',#ffb347)"><div class="big">💬</div><h1 style="font-size:28px">' + esc(x.name) + '</h1><p>' + esc(x.title) + '</p></div>';
+    h += '<div class="card"><h3>📈 במספרים</h3>' + fact('הודעות', num(x.n) + ' (מקום ' + x.rank + ' במשפחה)') + fact('תמונות / סרטונים', num(x.img) + ' / ' + num(x.vid)) + fact('ימים שכתב/ה בהם', num(x.activeDays)) + fact('השנה הכי פעילה', x.bestYear[0] + ' (' + num(x.bestYear[1]) + ' הודעות)') + fact('השעה האהובה', x.peakHour + ':00') + fact('מילים להודעה', x.avgWords) + fact('"חחח"', num(x.haha) + ' פעמים') + fact('"מזל טוב"', num(x.mazal) + ' פעמים') + fact('הודעות אהבה ❤️', num(x.love)) + fact('שאלות ששאל/ה', num(x.questions)) + fact('לילה (00-05) / בוקר מוקדם (05-07)', x.night + ' / ' + x.early) + '</div>';
+    h += '<div class="card"><h3>🔗 קשרים</h3>' + fact('עונה הכי הרבה ל', x.replyTo.map(function (r) { return esc(r[0]) + ' (' + r[1] + ')'; }).join(', ')) + fact('הכי הרבה עונים לו/ה', x.repliedBy.map(function (r) { return esc(r[0]) + ' (' + r[1] + ')'; }).join(', ')) + (x.kids.length ? fact('הנכד/ה או הילד/ה שהכי מוזכר/ת', esc(x.kids[0][0]) + ' (' + x.kids[0][1] + ' פעמים)') : '') + '</div>';
+    h += '<div class="card"><h3>🗣️ הסגנון</h3>' + fact('מילים שרק הוא/היא אומר/ת', esc(x.sig.join(' · '))) + fact('אימוג\'ים אהובים', x.emoji.join(' ')) + fact('סך אימוג\'ים', num(x.emojiN)) + '</div>';
+    h += '<div class="card"><h3>😂 ההודעה שהכי הצחיקה</h3><div class="quote">"' + esc(x.funniest.x) + '"</div><div class="mut small">' + fmtD(x.funniest.d) + ' · ' + x.funniest.laughs + ' תגובות צחוק</div><button class="btn ghost" data-act="peek" data-v="' + x.funniest.i + '">להקשר המלא 👀</button></div>';
+    h += '<div class="card"><h3>🐣 ההודעה הראשונה</h3><div class="quote">"' + esc(x.first.x) + '"</div><div class="mut small">' + fmtD(x.first.d) + '</div><button class="btn ghost" data-act="peek" data-v="' + x.first.i + '">להקשר 👀</button></div>';
+    h += '<div class="card"><h3>📜 ההודעה הכי ארוכה</h3><div class="quote">"' + esc(x.longest.x) + '"</div><div class="mut small">' + fmtD(x.longest.d) + ' · ' + x.longest.words + ' מילים</div><button class="btn ghost" data-act="peek" data-v="' + x.longest.i + '">לקרוא הכל 👀</button></div>';
+    if (x.summary) h += '<div class="card"><h3>🎤 הסיכום המשעשע</h3><div>' + esc(x.summary) + '</div></div>';
+    render(h);
+  }
+  function kidPage(k) {
+    S.screen = 'kidp';
+    var x = B.kids[k];
+    var h = top('stats') + '<div class="hero" style="background:linear-gradient(135deg,' + col(k) + ',#ffb347)"><div class="big">🧸</div><h1 style="font-size:28px">' + esc(x.name) + '</h1><p>' + esc(x.nicks.join(' · ')) + '</p></div>';
+    h += '<div class="card">' + fact('הוזכר/ה בצ\'אט', x.mentions + ' פעמים') + fact('הכי הרבה מדברים עליו/ה', x.by.map(function (b) { return esc(b[0]) + ' (' + b[1] + ')'; }).join(', ')) + (B.bday[k] ? fact('יום הולדת', B.bday[k][1] + ' ב' + MONTHS[B.bday[k][0] - 1]) : '') + fact('כינויים בצ\'אט', esc(x.nicks.join(', '))) + '</div>';
+    if (x.first) h += '<div class="card"><h3>👶 האזכור הראשון</h3><div class="quote">"' + esc(x.first.x) + '"</div><div class="mut small">' + fmtD(x.first.d) + '</div><button class="btn ghost" data-act="peek" data-v="' + x.first.i + '">להקשר 👀</button></div>';
+    if (x.summary) h += '<div class="card"><h3>🎤 הסיכום המשעשע</h3><div>' + esc(x.summary) + '</div></div>';
+    render(h);
+  }
+  function peek(i) {
+    S.peekBack = S.screen === 'person' || S.screen === 'kidp' ? S.screen : 'stats';
+    S.screen = 'peek'; S.peekI = i; S.more = S.more || 0;
+    render(top('stats') + chatCtx(i, S.more));
+  }
+
+  // ---------- add question ----------
+  function addQ() {
+    S.screen = 'add';
+    var me = current();
+    var h = top('home') + '<h2>✍️ הוספת שאלה</h2><p class="mut">השאלה תיכנס ל"השאלות של המשפחה" ולשאלות היומיות של כולם.</p>' +
+      '<label class="field"><span>השאלה</span><textarea id="f_q" rows="2" placeholder="למשל: מה סבא אבי הכי אוהב לאכול בארוחת שישי?"></textarea></label>' +
+      [1, 2, 3, 4].map(function (i) { return '<label class="field"><span>תשובה ' + i + (i === 1 ? ' (הנכונה ✅)' : (i > 2 ? ' (לא חובה)' : '')) + '</span><input id="f_o' + i + '"></label>'; }).join('') +
+      '<label class="field"><span>רמז (לא חובה)</span><input id="f_h"></label>' +
+      '<label class="field"><span>מה מגלים אחרי התשובה? (לא חובה)</span><input id="f_r"></label>' +
+      '<label class="field" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="f_k" style="width:auto"> <span style="margin:0">מתאימה גם לילדים</span></label>' +
+      '<button class="btn" data-act="saveq">הוספה</button><div class="mut small">נכתב על ידי: ' + esc(me ? nm(me) : 'לא נבחר שחקן') + '</div>';
+    var mine = familyQuestions().filter(function (q) { return q.by === me; });
+    if (mine.length) h += '<div class="card" style="margin-top:12px"><h3>השאלות שלך</h3>' + mine.map(function (q) { return '<div class="fact">' + esc(q.q) + '</div>'; }).join('') + '</div>';
+    render(h);
+  }
+  function saveQ() {
+    var v = function (id) { return (document.getElementById(id).value || '').trim(); };
+    var q = v('f_q'), os = [v('f_o1'), v('f_o2'), v('f_o3'), v('f_o4')].filter(Boolean);
+    if (!q || os.length < 2 || !v('f_o1')) { toast('צריך שאלה ולפחות שתי תשובות'); return; }
+    var r = rng(q + Date.now()); var sh = shuffle(os, r);
+    var item = { id: 'fq' + Date.now() + Math.floor(Math.random() * 1e4), q: q, opts: JSON.stringify(sh), ok: sh.indexOf(os[0]), hint: v('f_h'), reveal: v('f_r'), kid: document.getElementById('f_k').checked, by: current() || '', d: today() };
+    var mine = load('myq', []); mine.push(item); save('myq', mine); post('question', item);
+    toast('השאלה נוספה! תודה 🙏'); addQ();
+  }
+
+  // ---------- events ----------
+  function go(s) {
+    S.more = 0;
+    if (s === 'home') return home();
+    if (s === 'players') return players();
+    if (s === 'games') return current() ? games() : players();
+    if (s === 'board') return board();
+    if (s === 'stats') return stats();
+    if (s === 'add') return addQ();
+  }
+  document.addEventListener('click', function (e) {
+    var el = e.target.closest('[data-go],[data-act]'); if (!el) return;
+    var g = el.getAttribute('data-go'); if (g) { if (S.screen === 'peek' && g === 'stats' && S.peekBack) { var pb = S.peekBack; S.peekBack = null; if (pb === 'person') return person(S.personId); if (pb === 'kidp') return kidPage(S.kidId); } return go(g); }
+    var a = el.getAttribute('data-act'), v = el.getAttribute('data-v');
+    if (a === 'pmode') { S.pmode = v; players(); }
+    else if (a === 'pick') { save('me', v); S.shared = null; games(); }
+    else if (a === 'hh') { S.hh = +v; S.sharedSel = B.households[+v].members.filter(function (id) { var p = player(id); return p && !p.noplay; }); players(); }
+    else if (a === 'tog') { var s = S.sharedSel || []; var i = s.indexOf(v); if (i >= 0) s.splice(i, 1); else s.push(v); S.sharedSel = s; players(); }
+    else if (a === 'sharedgo') { S.shared = (S.sharedSel || []).slice(); if (!current()) save('me', S.shared[0]); games(); }
+    else if (a === 'len') { S.len = +v; save('len', +v); games(); }
+    else if (a === 'play') startGame(v);
+    else if (a === 'ans') { if (S.R.ans == null) answer(+v); }
+    else if (a === 'hint') { if (!S.R.hint) { S.R.hint = true; question(); } }
+    else if (a === 'speak') speakQ();
+    else if (a === 'next') next();
+    else if (a === 'more') { if (S.screen === 'reveal') { S.R.more += 10; reveal(); } else if (S.screen === 'tlr') { S.T.more += 10; tlReveal(); } else if (S.screen === 'peek') { S.more = (S.more || 0) + 10; var y = window.scrollY; peek(S.peekI); window.scrollTo(0, y); } }
+    else if (a === 'place') place(+v);
+    else if (a === 'tlhint') { if (!S.T.hint) { S.T.hint = true; timeline(); } }
+    else if (a === 'tlspeak') { var c = S.T.deck[S.T.i]; speak((c.k === 'quote' ? c.x + '. ' : '') + 'איפה זה על ציר הזמן?'); }
+    else if (a === 'tlnext') tlNext();
+    else if (a === 'bm') { S.bm = v; board(); }
+    else if (a === 'bg') { S.bg = v; board(); }
+    else if (a === 'person') { S.personId = v; person(v); }
+    else if (a === 'kid') { S.kidId = v; kidPage(v); }
+    else if (a === 'year') { S.year = +v; var y2 = window.scrollY; stats(); window.scrollTo(0, y2); }
+    else if (a === 'peek') { S.more = 0; peek(+v); }
+    else if (a === 'saveq') saveQ();
+  });
+
+  // ---------- boot ----------
+  function noKey(msg) { $app.innerHTML = '<div class="center"><div style="font-size:60px">🔒</div><h2>כיף נס - המשחק!</h2><p class="mut">' + (msg || 'כדי להיכנס צריך את הקישור הסודי שנשלח בקבוצה המשפחתית.') + '</p></div>'; }
+  function boot() {
+    var ks = getKeyStr();
+    if (!ks) return noKey();
+    if (!window.crypto || !crypto.subtle || !window.DecompressionStream) return noKey('הדפדפן הזה ישן מדי. כדאי לעדכן את הטלפון או לפתוח בכרום/ספארי עדכני.');
+    crypto.subtle.importKey('raw', b64u(ks), 'AES-GCM', false, ['decrypt']).then(function (k) {
+      KEY = k;
+      return fetch('data/bundle.bin', { cache: 'no-cache' }).then(function (r) { if (!r.ok) throw new Error('net'); return r.arrayBuffer(); });
+    }).then(decrypt).then(gunzip).then(function (buf) {
+      B = JSON.parse(new TextDecoder().decode(buf));
+      B.fileIds = B.fileIds || {};
+      home();
+      syncRemote().then(function () { if (S.screen === 'home' || S.screen === 'board') go(S.screen); });
+    }).catch(function (e) { console.error(e); save('key', null); noKey('הקישור לא תקין או שהתוכן לא נטען. נסו לפתוח שוב את הקישור המקורי.'); });
+  }
+  window.addEventListener('online', flushOutbox);
+  boot();
+})();
