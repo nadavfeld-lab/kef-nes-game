@@ -438,31 +438,43 @@
     if (y === by) return '<span class="age">🍼 השנה שנולדת</span>';
     return '<span class="age">' + (pl.f ? 'היית בת ' : 'היית בן ') + (y - by) + '</span>';
   }
+  function ageShort(p, y) {
+    var pl = player(p); if (!pl || !pl.born) return '';
+    var by = +pl.born.slice(0, 4);
+    if (y < by) return '<span class="age">👶 טרם</span>';
+    if (y === by) return '<span class="age">🍼 נולדת</span>';
+    return '<span class="age">' + (pl.f ? 'בת ' : 'בן ') + (y - by) + '</span>';
+  }
   function axis(c, p, mode) {
-    // vertical year axis, newest on top; earlier answers sit on it as small thumbnails
-    var T = S.T, ys = tlYears(c), cy = +c.date.slice(0, 4);
-    var h = '<div class="axis">';
+    // horizontal year axis, oldest on the left; earlier answers sit above their year as small thumbnails
+    var T = S.T, ys = tlYears(c).slice().sort(function (a, b) { return a - b; }), cy = +c.date.slice(0, 4);
+    var h = '<div class="haxis" id="haxis">';
     ys.forEach(function (y) {
       var on = T.placed.filter(function (x) { return +x.date.slice(0, 4) === y; });
-      var cls = 'yrow';
-      if (mode === 'reveal') { if (y === cy) cls += ' right'; else if (y === T.last.pick) cls += ' picked'; }
-      h += '<button class="' + cls + '" data-act="' + (mode === 'reveal' ? '' : 'pickyr') + '" data-v="' + y + '"><span class="tick"></span><b>' + y + '</b>' + (isKid(p) ? ageLabel(p, y) : '') +
-        '<span class="pins">' + on.map(function (x) { return cardThumb(x, 30); }).join('') + '</span>' +
-        (mode === 'reveal' && y === cy ? '<span class="here">✔️ כאן</span>' : mode === 'reveal' && y === T.last.pick ? '<span class="here">הבחירה שלך</span>' : '') + '</button>';
+      var cls = 'ycol', mark = '';
+      if (mode === 'reveal') { if (y === cy) { cls += ' right'; mark = '✔️'; } else if (y === T.last.pick) { cls += ' picked'; mark = '❌'; } }
+      h += '<button class="' + cls + '" data-act="' + (mode === 'reveal' ? '' : 'pickyr') + '" data-v="' + y + '">' +
+        '<span class="pins">' + (mark ? '<span class="here">' + mark + '</span>' : '') + on.slice(-1).map(function (x) { return cardThumb(x, 30); }).join('') + '</span>' +
+        '<span class="tick"></span><b>' + y + '</b>' + (isKid(p) ? ageShort(p, y) : '') + '</button>';
     });
     return h + '</div>';
+  }
+  function axisScroll() {
+    var ax = document.getElementById('haxis'); if (!ax) return;
+    var t = ax.querySelector('.right') || ax.querySelector('.picked');
+    ax.scrollLeft = t ? t.offsetLeft - ax.clientWidth / 2 + t.offsetWidth / 2 : ax.scrollWidth;
   }
   function timeline() {
     S.screen = 'tl';
     var T = S.T, c = T.deck[T.i], p = T.pids[T.i % T.pids.length];
     var h = top('games', '<span class="mut">' + (T.i + 1) + ' / ' + T.deck.length + '</span>') + '<div class="prog"><i style="width:' + (100 * T.i / T.deck.length) + '%"></i></div>' +
       (T.pids.length > 1 ? '<div class="turn"><span class="dot" style="background:' + col(p) + '"></span>התור של ' + esc(nm(p)) + '</div>' : '') +
-      '<div class="cur">' + cardBig(c) + '<div class="qtext" style="font-size:18px;margin:8px 0 4px">' + (c.k === 'quote' ? 'באיזו שנה זה נכתב?' : 'באיזו שנה זה צולם?') + ' סמנו על ציר הזמן ⬇️</div>' +
+      '<div class="cur">' + cardBig(c) + '<div class="qtext" style="font-size:18px;margin:8px 0 4px">' + (c.k === 'quote' ? 'באיזו שנה זה נכתב?' : 'באיזו שנה זה צולם?') + ' לחצו על השנה בציר ⬇️</div>' +
       '<div class="tools"><button class="tool" data-act="tlspeak">🔊 הקראה</button><button class="tool ' + (T.hint ? 'used' : '') + '" data-act="tlhint">💡 רמז (חצי נקודות)</button></div>' +
       (T.hint ? '<div class="hintbox">💡 ' + (c.k === 'quote' ? 'נכתב ב' + MONTHS[+c.date.slice(5, 7) - 1] + ', על ידי ' + esc(nm(c.s)) : 'צולם ב' + MONTHS[+c.date.slice(5, 7) - 1] + (c.cap ? ' · "' + esc(c.cap.slice(0, 50)) + '"' : ' · נשלח על ידי ' + esc(nm(c.s)))) + '</div>' : '') + '</div>' +
       '<div class="mut small" style="margin:6px 2px">בול בשנה = 10 נקודות · שנה אחת ליד = 5 · שנתיים ליד = 2</div>' +
       axis(c, p, 'pick');
-    render(h);
+    render(h); axisScroll();
   }
   function pickYear(y) {
     var T = S.T, c = T.deck[T.i], p = T.pids[T.i % T.pids.length];
@@ -486,7 +498,7 @@
       axis(c, T.last.p, 'reveal') +
       chatCtx(c.ctx, T.more) +
       '<button class="btn" data-act="tlnext">' + (T.i + 1 < T.deck.length ? 'לכרטיס הבא ←' : 'לסיכום ←') + '</button>';
-    render(h);
+    render(h); axisScroll();
     if (isKid(T.last.p)) speak(tt);
   }
   function tlNext() {

@@ -97,14 +97,17 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .award b{display:block}.award .pillname{display:inline-block;margin-top:4px;border-radius:999px;padding:2px 12px;color:#fff;font-size:14px;font-weight:700}
 .banner{background:#eef3ff;color:#2d4fa8;border-radius:14px;padding:10px 12px;font-size:14px;margin:8px 0}
 .hide{display:none}
-.axis{position:relative;margin:10px 0 14px;padding-inline-start:18px}
-.axis:before{content:"";position:absolute;top:8px;bottom:8px;inset-inline-start:24px;width:4px;border-radius:4px;background:linear-gradient(#ff7a59,#ffb347)}
-.yrow{display:flex;align-items:center;gap:10px;width:100%;min-height:46px;padding:6px 8px;margin:2px 0;border-radius:12px;text-align:right;position:relative}
-.yrow:active,.yrow:hover{background:#fff1e8}
-.yrow .tick{width:16px;height:16px;border-radius:50%;background:#fff;border:3px solid #ff9a6a;flex:none;position:relative;z-index:1}
-.yrow b{font-size:20px;min-width:52px}
-.yrow .age{font-size:13px;color:var(--mut)}
-.yrow .pins{display:flex;gap:4px;margin-inline-start:auto}
-.yrow .here{font-weight:800;font-size:14px}
-.yrow.right{background:#e9f9f1}.yrow.right .tick{background:var(--ok);border-color:var(--ok)}
-.yrow.picked{background:#fdeeee}.yrow.picked .tick{background:var(--bad);border-color:var(--bad)}
+
+.haxis{direction:ltr;position:relative;display:flex;overflow-x:auto;gap:0;margin:10px -4px 14px;padding:4px 4px 8px;scroll-behavior:smooth;-webkit-overflow-scrolling:touch}
+.ycol:before{content:"";position:absolute;left:0;right:0;top:71px;height:4px;background:#ffa070}
+.ycol:first-child:before{left:50%}.ycol:last-child:before{right:50%}
+.ycol{flex:1 0 46px;display:flex;flex-direction:column;align-items:center;gap:4px;padding:4px 2px 6px;border-radius:12px;position:relative;direction:rtl}
+.ycol[data-act=pickyr]:active{background:#fff1e8}
+@media(hover:hover){.ycol[data-act=pickyr]:hover{background:#fff1e8}}
+.ycol .pins{height:56px;display:flex;flex-direction:column-reverse;align-items:center;justify-content:flex-start;gap:2px;overflow:hidden}
+.ycol .tick{width:18px;height:18px;border-radius:50%;background:#fff;border:3px solid #ff9a6a;position:relative;z-index:1}
+.ycol b{font-size:14px}
+.ycol .age{font-size:11px;color:var(--mut);white-space:nowrap}
+.ycol .here{font-size:20px}
+.ycol.right{background:#e9f9f1}.ycol.right .tick{background:var(--ok);border-color:var(--ok)}
+.ycol.picked{background:#fdeeee}.ycol.picked .tick{background:var(--bad);border-color:var(--bad)}
