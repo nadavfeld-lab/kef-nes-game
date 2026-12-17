@@ -185,3 +185,13 @@ button.opt:nth-of-type(2){animation-delay:.06s}button.opt:nth-of-type(3){animati
 @media (prefers-reduced-motion: reduce){.intro,.in-bg span,.splash{animation:none}}
 
 .in-more{margin-top:10px;background:rgba(255,255,255,.18);color:#fff;border:1.5px solid rgba(255,255,255,.6);border-radius:999px;padding:10px 20px;font:inherit;font-weight:700;font-size:16px;opacity:0}.in-title.on .in-more{animation:fxup .5s 1.5s forwards}
+
+/* skip-to-game whirlpool */
+.intro.whirl .in-stage,.intro.whirl .in-title,.intro.whirl .in-skip{transition:opacity .35s,transform .5s;opacity:0!important;transform:scale(.85);pointer-events:none}
+.vortex{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;overflow:hidden}
+.vspin{position:relative;width:0;height:0;animation:vspin 3s cubic-bezier(.5,0,.75,0) forwards}
+@keyframes vspin{0%{transform:rotate(0) scale(1.25)}100%{transform:rotate(1080deg) scale(.02)}}
+.vb{position:absolute;left:0;top:0;margin:-14px 0 0 -60px;max-width:150px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:#fff;color:var(--ink);font-size:12px;padding:4px 9px;border-radius:12px 12px 3px 12px;box-shadow:0 4px 14px rgba(0,0,0,.25);opacity:0;animation:vbin .35s forwards}
+.vb b{font-size:10px;margin-inline-end:4px}
+@keyframes vbin{from{opacity:0}to{opacity:.95}}
+.intro.out{animation:fxout .5s forwards}

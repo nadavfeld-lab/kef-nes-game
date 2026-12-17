@@ -276,16 +276,27 @@
     var floaters = '🎉 ❤️ 😂 🥗 ✈️ 🎂 📸 🤣 🌴 😍 🍕 🎈'.split(' ');
     var d = document.createElement('div'); d.className = 'intro';
     d.innerHTML = '<div class="in-bg">' + floaters.map(function (e, i) { return '<span style="left:' + (i * 8 + 3) + '%;animation-delay:' + (-i * 1.3) + 's;animation-duration:' + (9 + (i % 4) * 2) + 's">' + e + '</span>'; }).join('') + '</div>' +
-      '<button class="in-skip">דלגו ⏭</button><div class="in-stage"></div>' +
+      '<button class="in-skip">דלגו למשחק ⏭</button><div class="in-stage"></div>' +
       '<div class="in-title"><div class="in-ic">🎉</div><h1>' + 'כיף נס'.split('').map(function (ch, i) { return '<span style="animation-delay:' + (i * 0.08) + 's">' + (ch === ' ' ? '&nbsp;' : ch) + '</span>'; }).join('') + '</h1>' +
       '<div class="in-stamp">המשחק!</div><div class="in-cnt"><span data-to="' + B.stats.total + '">0</span> הודעות · <span data-to="' + B.stats.photos + '">0</span> תמונות · <span data-to="' + B.stats.years + '">0</span> שנים</div>' +
       '<button class="btn in-go">▶️ יאללה, משחקים!</button><button class="in-more">📸 עוד תמונות וזיכרונות</button></div>';
     document.body.appendChild(d);
     var stage = d.querySelector('.in-stage'), title = d.querySelector('.in-title'), timers = [], closed = false, slides = [], counted = false;
-    function close() {
+    function close() { // chat-message whirlpool for ~3 s, then fade straight into the games menu
       if (closed) return; closed = true; timers.forEach(clearTimeout);
-      if (window.FX) FX.unlock();
-      d.classList.add('out'); setTimeout(function () { d.remove(); }, 450);
+      if (window.FX) { FX.unlock(); FX.snd.whoosh(); setTimeout(function () { FX.snd.whoosh(); }, 1200); }
+      var pool = (B.msgs || []).filter(function (m) { return !m[4] && m[3].length >= 6 && m[3].length <= 34 && /[א-ת]/.test(m[3]) && !/http|<|\n/.test(m[3]); });
+      var v = document.createElement('div'); v.className = 'vortex';
+      var N = 56, h = '';
+      for (var i = 0; i < N; i++) {
+        var m = pool[Math.floor(Math.random() * pool.length)] || ['', '', 'nad', '😂'];
+        var ang = i * 32, rad = 16 + i * 6.5;
+        h += '<div class="vb" style="transform:rotate(' + ang + 'deg) translateX(' + rad + 'px) rotate(' + (-ang) + 'deg);animation-delay:' + (i * 0.03).toFixed(2) + 's"><b style="color:' + col(m[2]) + '">' + esc(nm(m[2])) + '</b>' + esc(m[3]) + '</div>';
+      }
+      v.innerHTML = '<div class="vspin">' + h + '</div>';
+      d.appendChild(v); d.classList.add('whirl');
+      setTimeout(function () { if (current()) go('games'); else go('players'); d.classList.add('out'); }, 2600);
+      setTimeout(function () { d.remove(); }, 3100);
     }
     function showTitle() {
       timers.forEach(clearTimeout); timers = [];
@@ -312,7 +323,7 @@
       });
       timers.push(setTimeout(showTitle, 300 + slides.length * SLIDE));
     }
-    d.querySelector('.in-skip').addEventListener('click', function (e) { e.stopPropagation(); if (title.classList.contains('on')) close(); else showTitle(); });
+    d.querySelector('.in-skip').addEventListener('click', function (e) { e.stopPropagation(); close(); });
     d.querySelector('.in-go').addEventListener('click', function (e) { e.stopPropagation(); close(); });
     d.querySelector('.in-more').addEventListener('click', function (e) { e.stopPropagation(); if (window.FX) FX.unlock(); play(5); });
     play(4);
