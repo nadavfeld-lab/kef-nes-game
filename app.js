@@ -646,5 +646,6 @@
     }).catch(function (e) { console.error(e); save('key', null); noKey('הקישור לא תקין או שהתוכן לא נטען. נסו לפתוח שוב את הקישור המקורי.'); });
   }
   window.addEventListener('online', flushOutbox);
+  window.addEventListener('hashchange', function () { if (/k=/.test(location.hash)) location.reload(); });
   boot();
 })();
