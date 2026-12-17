@@ -73,7 +73,7 @@
     if (!apiOn()) return Promise.resolve();
     return fetch(B.api + '?k=' + encodeURIComponent(B.apiKey) + '&a=all', { redirect: 'follow' })
       .then(function (r) { return r.json(); })
-      .then(function (j) { if (j && j.scores) { REMOTE = { scores: j.scores, questions: j.questions || [], ok: true }; flushOutbox(); } })
+      .then(function (j) { if (j && j.scores) { var sc = j.scores.map(function (x) { return { id: String(x.id), p: String(x.p), g: String(x.g), pts: +x.pts || 0, max: +x.max || 0, m: String(x.m), d: String(x.d), shared: +x.shared || 0 }; }).filter(function (x) { return /^\d{4}-\d{2}$/.test(x.m) && S && B.names && B.names[x.p]; }); REMOTE = { scores: sc, questions: (j.questions || []).filter(function (q) { return q && q.id && q.q; }), ok: true }; flushOutbox(); } })
       .catch(function () { });
   }
   function post(a, d) {
