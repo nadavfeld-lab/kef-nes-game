@@ -183,3 +183,5 @@ button.opt:nth-of-type(2){animation-delay:.06s}button.opt:nth-of-type(3){animati
 .in-cnt span{font-weight:800}
 .in-go{max-width:300px;margin-top:18px;opacity:0;background:#fff;color:#7b2ff7}.in-title.on .in-go{animation:fxup .5s 1.3s forwards}
 @media (prefers-reduced-motion: reduce){.intro,.in-bg span,.splash{animation:none}}
+
+.in-more{margin-top:10px;background:rgba(255,255,255,.18);color:#fff;border:1.5px solid rgba(255,255,255,.6);border-radius:999px;padding:10px 20px;font:inherit;font-weight:700;font-size:16px;opacity:0}.in-title.on .in-more{animation:fxup .5s 1.5s forwards}

@@ -262,47 +262,60 @@
   }
   // ---------- intro (shown once per visit) ----------
   function shuffle(a) { a = a.slice(); for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)); var t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
+  function introBatch(k) { // next k photo+text pairs not shown yet on this phone; starts over when all were seen
+    var all = (B.intro || []).filter(function (x) { return x[3]; });
+    var seen = load('introSeen', []);
+    var fresh = all.filter(function (x) { return seen.indexOf(x[3]) < 0; });
+    if (fresh.length < k) { seen = []; fresh = all; }
+    var pick = shuffle(fresh).slice(0, k);
+    save('introSeen', seen.concat(pick.map(function (x) { return x[3]; })));
+    return pick;
+  }
   function intro() {
-    var qs = shuffle((B.intro || []).filter(function (x) { return x[3]; })).slice(0, 4);
-    var imgs = qs.map(function (x) { return x[3]; });
-    var n = qs.length, SLIDE = 4200;
+    var SLIDE = 4200;
     var floaters = '🎉 ❤️ 😂 🥗 ✈️ 🎂 📸 🤣 🌴 😍 🍕 🎈'.split(' ');
     var d = document.createElement('div'); d.className = 'intro';
-    var h = '<div class="in-bg">' + floaters.map(function (e, i) { return '<span style="left:' + (i * 8 + 3) + '%;animation-delay:' + (-i * 1.3) + 's;animation-duration:' + (9 + (i % 4) * 2) + 's">' + e + '</span>'; }).join('') + '</div>' +
-      '<button class="in-skip">דלגו ⏭</button><div class="in-stage">';
-    for (var i = 0; i < n; i++) {
-      var q = qs[i];
-      h += '<div class="in-slide' + (i % 2 ? ' alt' : '') + '"><div class="in-photo"><img data-mid="' + imgs[i] + '" alt=""></div>' +
-        '<div class="in-bub"><b style="color:' + col(q[1]) + '">' + esc(nm(q[1])) + '</b><span>' + esc(q[2]) + '</span><i>' + fmtD(q[0]) + '</i></div></div>';
-    }
-    h += '<div class="in-title"><div class="in-ic">🎉</div><h1>' + 'כיף נס'.split('').map(function (ch, i) { return '<span style="animation-delay:' + (i * 0.08) + 's">' + (ch === ' ' ? '&nbsp;' : ch) + '</span>'; }).join('') + '</h1>' +
+    d.innerHTML = '<div class="in-bg">' + floaters.map(function (e, i) { return '<span style="left:' + (i * 8 + 3) + '%;animation-delay:' + (-i * 1.3) + 's;animation-duration:' + (9 + (i % 4) * 2) + 's">' + e + '</span>'; }).join('') + '</div>' +
+      '<button class="in-skip">דלגו ⏭</button><div class="in-stage"></div>' +
+      '<div class="in-title"><div class="in-ic">🎉</div><h1>' + 'כיף נס'.split('').map(function (ch, i) { return '<span style="animation-delay:' + (i * 0.08) + 's">' + (ch === ' ' ? '&nbsp;' : ch) + '</span>'; }).join('') + '</h1>' +
       '<div class="in-stamp">המשחק!</div><div class="in-cnt"><span data-to="' + B.stats.total + '">0</span> הודעות · <span data-to="' + B.stats.photos + '">0</span> תמונות · <span data-to="' + B.stats.years + '">0</span> שנים</div>' +
-      '<button class="btn in-go">▶️ יאללה, משחקים!</button></div></div>';
-    d.innerHTML = h; document.body.appendChild(d); fillMedia(d);
-    var slides = d.querySelectorAll('.in-slide'), title = d.querySelector('.in-title'), timers = [], closed = false;
+      '<button class="btn in-go">▶️ יאללה, משחקים!</button><button class="in-more">📸 עוד תמונות וזיכרונות</button></div>';
+    document.body.appendChild(d);
+    var stage = d.querySelector('.in-stage'), title = d.querySelector('.in-title'), timers = [], closed = false, slides = [], counted = false;
     function close() {
       if (closed) return; closed = true; timers.forEach(clearTimeout);
       if (window.FX) FX.unlock();
       d.classList.add('out'); setTimeout(function () { d.remove(); }, 450);
     }
     function showTitle() {
+      timers.forEach(clearTimeout); timers = [];
       slides.forEach(function (s) { s.classList.remove('on'); s.classList.add('gone'); });
-      title.classList.add('on');
+      title.classList.remove('on'); void title.offsetWidth; title.classList.add('on');
       if (window.FX) { FX.snd.win(); FX.cannons(70); timers.push(setTimeout(function () { FX.fireworks(3); }, 600)); }
+      if (counted) return; counted = true;
       d.querySelectorAll('[data-to]').forEach(function (el) {
         var to = +el.getAttribute('data-to'), t0 = performance.now();
         (function tick(now) { var k = Math.min(1, (now - t0) / 1400); el.textContent = num(Math.round(to * (1 - Math.pow(1 - k, 3)))); if (k < 1 && !closed) requestAnimationFrame(tick); })(t0);
       });
     }
-    slides.forEach(function (s, i) {
-      timers.push(setTimeout(function () {
-        if (i) slides[i - 1].classList.add('gone');
-        s.classList.add('on'); if (window.FX) FX.snd.pop();
-      }, 300 + i * SLIDE));
-    });
-    timers.push(setTimeout(showTitle, 300 + n * SLIDE));
-    d.querySelector('.in-skip').addEventListener('click', function (e) { e.stopPropagation(); if (title.classList.contains('on')) close(); else { timers.forEach(clearTimeout); showTitle(); } });
+    function play(k) {
+      title.classList.remove('on');
+      var qs = introBatch(k);
+      stage.innerHTML = qs.map(function (q, i) {
+        return '<div class="in-slide' + (i % 2 ? ' alt' : '') + '"><div class="in-photo"><img data-mid="' + q[3] + '" alt=""></div>' +
+          '<div class="in-bub"><b style="color:' + col(q[1]) + '">' + esc(nm(q[1])) + '</b><span>' + esc(q[2]) + '</span><i>' + fmtD(q[0]) + '</i></div></div>';
+      }).join('');
+      fillMedia(stage);
+      slides = Array.prototype.slice.call(stage.querySelectorAll('.in-slide'));
+      slides.forEach(function (s, i) {
+        timers.push(setTimeout(function () { if (i) slides[i - 1].classList.add('gone'); s.classList.add('on'); if (window.FX) FX.snd.pop(); }, 300 + i * SLIDE));
+      });
+      timers.push(setTimeout(showTitle, 300 + slides.length * SLIDE));
+    }
+    d.querySelector('.in-skip').addEventListener('click', function (e) { e.stopPropagation(); if (title.classList.contains('on')) close(); else showTitle(); });
     d.querySelector('.in-go').addEventListener('click', function (e) { e.stopPropagation(); close(); });
+    d.querySelector('.in-more').addEventListener('click', function (e) { e.stopPropagation(); if (window.FX) FX.unlock(); play(5); });
+    play(4);
   }
   function maybeIntro() {
     try { if (sessionStorage.getItem('kn_intro')) return; sessionStorage.setItem('kn_intro', '1'); } catch (e) { }
