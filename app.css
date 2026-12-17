@@ -163,10 +163,10 @@ button.opt:nth-of-type(2){animation-delay:.06s}button.opt:nth-of-type(3){animati
 @keyframes polin{to{opacity:1;transform:rotate(-4deg) scale(1)}}
 @keyframes polin2{to{opacity:1;transform:rotate(4deg) scale(1)}}
 .in-photo img{width:100%;height:100%;object-fit:cover;border-radius:2px;background:#eee}
-.in-slide.on .in-photo img{animation:kenburns 2.6s ease-out forwards}
+.in-slide.on .in-photo img{animation:kenburns 4.4s ease-out forwards}
 @keyframes kenburns{from{transform:scale(1.25) translate(3%,2%)}to{transform:scale(1) translate(0,0)}}
 .in-bub{max-width:min(84vw,360px);background:#fff;color:var(--ink);border-radius:18px 18px 4px 18px;padding:10px 14px 8px;box-shadow:0 10px 30px rgba(0,0,0,.3);display:flex;flex-direction:column;gap:2px;opacity:0;transform:translateY(40px) scale(.8)}
-.in-slide.on .in-bub{animation:bubin .55s .45s cubic-bezier(.2,1.5,.4,1) forwards}
+.in-slide.on .in-bub{animation:bubin .55s .6s cubic-bezier(.2,1.5,.4,1) forwards}
 @keyframes bubin{to{opacity:1;transform:none}}
 .in-bub b{font-size:14px}.in-bub span{font-size:19px;font-weight:600;line-height:1.35}.in-bub i{font-style:normal;font-size:12px;color:var(--mut);align-self:flex-start}
 .in-title{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;opacity:0;pointer-events:none;text-align:center}

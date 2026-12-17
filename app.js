@@ -91,11 +91,15 @@
       .then(function (j) { flushing = false; if (j && j.ok) { var b = load('outbox', []); b.shift(); save('outbox', b); if (item.a === 'score') REMOTE.scores.push(item.d); if (item.a === 'question') REMOTE.questions.push(item.d); return flushOutbox(); } })
       .catch(function () { flushing = false; });
   }
+  function wasReset(s) { // per-player reset: drop scores created before the cutoff time (from the bundle)
+    var cut = B.resetBefore && B.resetBefore[s.p]; if (!cut) return false;
+    var t = +String(s.id).split('-')[1]; return !t || t < cut;
+  }
   function allScores() {
-    var local = load('scores', []);
+    var local = load('scores', []).filter(function (s) { return !wasReset(s); });
     if (!REMOTE.ok) return local;
     var seen = {}; var out = [];
-    REMOTE.scores.concat(local).forEach(function (s) { var id = s.id; if (seen[id]) return; seen[id] = 1; out.push(s); });
+    REMOTE.scores.concat(local).forEach(function (s) { var id = s.id; if (seen[id] || wasReset(s)) return; seen[id] = 1; out.push(s); });
     return out;
   }
   function familyQuestions() {
@@ -259,9 +263,9 @@
   // ---------- intro (shown once per visit) ----------
   function shuffle(a) { a = a.slice(); for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)); var t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
   function intro() {
-    var imgs = shuffle(Object.keys(B.media || {}).filter(function (id) { return B.media[id] === 'img'; })).slice(0, 4);
-    var qs = shuffle(B.intro || []).slice(0, 4);
-    var n = Math.min(imgs.length, qs.length);
+    var qs = shuffle((B.intro || []).filter(function (x) { return x[3]; })).slice(0, 4);
+    var imgs = qs.map(function (x) { return x[3]; });
+    var n = qs.length, SLIDE = 4200;
     var floaters = '🎉 ❤️ 😂 🥗 ✈️ 🎂 📸 🤣 🌴 😍 🍕 🎈'.split(' ');
     var d = document.createElement('div'); d.className = 'intro';
     var h = '<div class="in-bg">' + floaters.map(function (e, i) { return '<span style="left:' + (i * 8 + 3) + '%;animation-delay:' + (-i * 1.3) + 's;animation-duration:' + (9 + (i % 4) * 2) + 's">' + e + '</span>'; }).join('') + '</div>' +
@@ -269,7 +273,7 @@
     for (var i = 0; i < n; i++) {
       var q = qs[i];
       h += '<div class="in-slide' + (i % 2 ? ' alt' : '') + '"><div class="in-photo"><img data-mid="' + imgs[i] + '" alt=""></div>' +
-        '<div class="in-bub"><b style="color:' + col(q[1]) + '">' + esc(nm(q[1])) + '</b><span>' + esc(q[2]) + '</span><i>' + q[0].slice(0, 4) + '</i></div></div>';
+        '<div class="in-bub"><b style="color:' + col(q[1]) + '">' + esc(nm(q[1])) + '</b><span>' + esc(q[2]) + '</span><i>' + fmtD(q[0]) + '</i></div></div>';
     }
     h += '<div class="in-title"><div class="in-ic">🎉</div><h1>' + 'כיף נס'.split('').map(function (ch, i) { return '<span style="animation-delay:' + (i * 0.08) + 's">' + (ch === ' ' ? '&nbsp;' : ch) + '</span>'; }).join('') + '</h1>' +
       '<div class="in-stamp">המשחק!</div><div class="in-cnt"><span data-to="' + B.stats.total + '">0</span> הודעות · <span data-to="' + B.stats.photos + '">0</span> תמונות · <span data-to="' + B.stats.years + '">0</span> שנים</div>' +
@@ -294,9 +298,9 @@
       timers.push(setTimeout(function () {
         if (i) slides[i - 1].classList.add('gone');
         s.classList.add('on'); if (window.FX) FX.snd.pop();
-      }, 300 + i * 2300));
+      }, 300 + i * SLIDE));
     });
-    timers.push(setTimeout(showTitle, 300 + n * 2300));
+    timers.push(setTimeout(showTitle, 300 + n * SLIDE));
     d.querySelector('.in-skip').addEventListener('click', function (e) { e.stopPropagation(); if (title.classList.contains('on')) close(); else { timers.forEach(clearTimeout); showTitle(); } });
     d.querySelector('.in-go').addEventListener('click', function (e) { e.stopPropagation(); close(); });
   }
