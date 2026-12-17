@@ -220,7 +220,7 @@
 
   // ---------- render helpers ----------
   function render(html) { $app.innerHTML = html; window.scrollTo(0, 0); fillMedia($app); }
-  function top(backTo, right) { return '<div class="top">' + (backTo ? '<button class="back" data-go="' + backTo + '">→ חזרה</button>' : '<span></span>') + (right || '') + '</div>'; }
+  function top(backTo, right) { return '<div class="top">' + (backTo ? '<button class="back" data-act="back" data-v="' + backTo + '">→ חזרה</button>' : '<span></span>') + (right || '') + '</div>'; }
   function meChip() { var me = current(); var t = S.shared && S.shared.length > 1 ? S.shared.map(nm).join(' + ') : (me ? nm(me) : 'מי משחק?'); return '<button class="chip" data-go="players">👤 ' + esc(t) + '</button>'; }
   function mediaTag(q, cls) {
     if (q.img) return '<div class="mediawrap"><img class="media ' + (cls || '') + '" data-mid="' + q.img + '" alt=""></div>';
@@ -280,7 +280,8 @@
       '<div class="in-title"><div class="in-ic">🎉</div><h1>' + 'כיף נס'.split('').map(function (ch, i) { return '<span style="animation-delay:' + (i * 0.08) + 's">' + (ch === ' ' ? '&nbsp;' : ch) + '</span>'; }).join('') + '</h1>' +
       '<div class="in-stamp">המשחק!</div><div class="in-cnt"><span data-to="' + B.stats.total + '">0</span> הודעות · <span data-to="' + B.stats.photos + '">0</span> תמונות · <span data-to="' + B.stats.years + '">0</span> שנים</div>' +
       '<button class="btn in-go">▶️ יאללה, משחקים!</button><button class="in-more">📸 עוד תמונות וזיכרונות</button></div>';
-    document.body.appendChild(d);
+    document.body.appendChild(d); navPush();
+    S.introAbort = function () { closed = true; timers.forEach(clearTimeout); d.remove(); S.introAbort = null; };
     var stage = d.querySelector('.in-stage'), title = d.querySelector('.in-title'), timers = [], closed = false, slides = [], counted = false;
     function close() { // chat-message whirlpool for ~3 s, then fade straight into the games menu
       if (closed) return; closed = true; timers.forEach(clearTimeout);
@@ -289,7 +290,7 @@
       var items = []; for (var i = 0; i < 28; i++) { var m = pool[Math.floor(Math.random() * pool.length)]; if (m) items.push({ name: nm(m[2]), color: col(m[2]), text: m[3] }); }
       d.classList.add('whirl');
       var done = false;
-      function finishIntro() { if (done) return; done = true; if (current()) go('games'); else go('players'); d.classList.add('out'); setTimeout(function () { d.remove(); }, 500); }
+      function finishIntro() { if (done || !d.isConnected) return; done = true; S.introAbort = null; if (current()) go('games'); else go('players'); d.classList.add('out'); setTimeout(function () { d.remove(); }, 500); }
       if (window.Tornado) Tornado(d, items, { duration: 3, seed: Math.floor(Math.random() * 1e6) + 1, done: finishIntro });
       else finishIntro();
       return;
@@ -405,6 +406,7 @@
     roundSplash(gid, function () { startGame2(gid); });
   }
   function roundSplash(gid, cb) {
+    S.screen = 'splash';
     var g = gameById(gid) || { ic: '🎲', t: '' };
     var pids = activePids();
     var d = document.createElement('div'); d.className = 'splash';
@@ -413,7 +415,7 @@
     document.body.appendChild(d);
     if (window.FX) { FX.unlock(); FX.snd.whoosh(); }
     var seq = ['3', '2', '1', 'יאללה!'], i = 0, done = false;
-    function fin() { if (done) return; done = true; d.classList.add('out'); setTimeout(function () { d.remove(); }, 350); cb(); }
+    function fin() { if (done || !d.isConnected) return; done = true; d.classList.add('out'); setTimeout(function () { d.remove(); }, 350); cb(); }
     d.addEventListener('click', fin);
     function stepN() {
       if (done) return;
@@ -717,6 +719,7 @@
     h += '<div class="card"><h3>🐣 ההודעה הראשונה</h3><div class="quote">"' + esc(x.first.x) + '"</div><div class="mut small">' + fmtD(x.first.d) + '</div><button class="btn ghost" data-act="peek" data-v="' + x.first.i + '">להקשר 👀</button></div>';
     h += '<div class="card"><h3>📜 ההודעה הכי ארוכה</h3><div class="quote">"' + esc(x.longest.x) + '"</div><div class="mut small">' + fmtD(x.longest.d) + ' · ' + x.longest.words + ' מילים</div><button class="btn ghost" data-act="peek" data-v="' + x.longest.i + '">לקרוא הכל 👀</button></div>';
     if (x.summary) h += '<div class="card"><h3>🎤 הסיכום המשעשע</h3><div>' + esc(x.summary) + '</div></div>';
+    if (x.fun && x.fun.length) h += '<div class="card"><h3>🤯 נתונים מפתיעים</h3>' + x.fun.map(function (f) { return '<div class="fact fun"><span style="font-size:22px">' + f[0] + '</span><span>' + esc(f[1]) + (f[2] != null ? ' <button class="linkb" data-act="peek" data-v="' + f[2] + '">👀 להציץ</button>' : '') + '</span></div>'; }).join('') + '</div>';
     render(h);
   }
   function kidPage(k) {
@@ -728,8 +731,8 @@
     if (x.summary) h += '<div class="card"><h3>🎤 הסיכום המשעשע</h3><div>' + esc(x.summary) + '</div></div>';
     render(h);
   }
-  function peek(i) {
-    S.peekBack = S.screen === 'person' || S.screen === 'kidp' ? S.screen : 'stats';
+  function peek(i, keep) {
+    if (!keep) S.peekBack = S.screen === 'person' || S.screen === 'kidp' ? S.screen : 'stats';
     S.screen = 'peek'; S.peekI = i; S.more = S.more || 0;
     render(top('stats') + chatCtx(i, S.more));
   }
@@ -759,6 +762,32 @@
     toast('השאלה נוספה! תודה 🙏'); addQ();
   }
 
+  // ---------- navigation history (phone back button = one screen back, scroll position kept) ----------
+  if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+  var NAV = [], GAME = { splash: 1, q: 1, reveal: 1, score: 1, tl: 1, tlr: 1 };
+  function navKey() { var s = S.screen; if (GAME[s]) return 'game'; if (s === 'person') return 'person:' + S.personId; if (s === 'kidp') return 'kidp:' + S.kidId; if (s === 'peek') return 'peek:' + S.peekI; return s || ''; }
+  function snap() { return { k: navKey(), s: GAME[S.screen] ? 'games' : S.screen, pid: S.personId, kid: S.kidId, pi: S.peekI, more: S.more || 0, y: window.scrollY }; }
+  function navPush(e) { e = e || snap(); NAV.push(e); try { history.pushState({ kn: NAV.length }, ''); } catch (x) {} }
+  function restore(e) {
+    S.more = 0;
+    if (e.s === 'person') { S.personId = e.pid; person(e.pid); }
+    else if (e.s === 'kidp') { S.kidId = e.kid; kidPage(e.kid); }
+    else if (e.s === 'peek') { S.more = e.more; S.personId = e.pid; S.kidId = e.kid; peek(e.pi, true); }
+    else go(e.s || 'home');
+    var y = e.y || 0, t0 = Date.now(), moved = false;
+    var onUser = function () { moved = true; };
+    window.addEventListener('touchstart', onUser, { once: true, passive: true }); window.addEventListener('wheel', onUser, { once: true, passive: true });
+    (function again() { if (moved) return; window.scrollTo(0, y); if (Math.abs(window.scrollY - y) > 2 && Date.now() - t0 < 1500) setTimeout(again, 120); })();
+  }
+  window.addEventListener('popstate', function () {
+    if (!B) return;
+    document.querySelectorAll('.splash').forEach(function (x) { x.remove(); });
+    if (S.introAbort) S.introAbort();
+    if (window.speechSynthesis) try { speechSynthesis.cancel(); } catch (x) {}
+    var e = NAV.pop(); if (e) restore(e);
+  });
+  function goBack(fallback) { if (NAV.length) history.back(); else go(fallback || 'home'); }
+
   // ---------- events ----------
   function go(s) {
     S.more = 0;
@@ -771,6 +800,14 @@
   }
   document.addEventListener('click', function (e) {
     var el = e.target.closest('[data-go],[data-act]'); if (!el) return;
+    if (el.closest('.intro')) return;
+    if (el.getAttribute('data-act') === 'back') return goBack(el.getAttribute('data-v'));
+    var tg = el.getAttribute('data-go'); if (tg && NAV.length && NAV[NAV.length - 1].k === tg) return history.back();
+    var before = snap();
+    handle(el);
+    var k = navKey(); if (k !== before.k && !(before.k === 'game' && k === 'game')) navPush(before);
+  });
+  function handle(el) {
     var g = el.getAttribute('data-go'); if (g) { if (S.screen === 'peek' && g === 'stats' && S.peekBack) { var pb = S.peekBack; S.peekBack = null; if (pb === 'person') return person(S.personId); if (pb === 'kidp') return kidPage(S.kidId); } return go(g); }
     var a = el.getAttribute('data-act'), v = el.getAttribute('data-v');
     if (a === 'pmode') { S.pmode = v; players(); }
@@ -798,7 +835,7 @@
     else if (a === 'saveq') saveQ();
     else if (a === 'intro') intro();
     else if (a === 'mute') { FX.setMuted(!FX.muted()); home(); if (!FX.muted()) FX.snd.pop(); }
-  });
+  }
 
   // ---------- boot ----------
   function noKey(msg) { $app.innerHTML = '<div class="center"><div style="font-size:60px">🔒</div><h2>כיף נס - המשחק!</h2><p class="mut">' + (msg || 'כדי להיכנס צריך את הקישור הסודי שנשלח בקבוצה המשפחתית.') + '</p></div>'; }

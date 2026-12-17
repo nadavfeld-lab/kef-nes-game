@@ -203,3 +203,4 @@ button.opt:nth-of-type(2){animation-delay:.06s}button.opt:nth-of-type(3){animati
 .yt-mark.ok em:after{height:28px}.yt-mark.bad em:after{height:4px}
 .yt-gap{position:absolute;top:84px;height:6px;background:repeating-linear-gradient(90deg,var(--bad) 0 6px,transparent 6px 10px);opacity:.6}
 .ytrack.rev{cursor:default}
+.linkb{background:none;border:0;color:var(--pri);font:inherit;font-size:13px;font-weight:700;padding:0 4px;cursor:pointer;text-decoration:underline}.fact.fun{align-items:flex-start}
