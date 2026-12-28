@@ -1,5 +1,5 @@
 // Jigsaw puzzle: real interlocking pieces, dragged by finger from the tray onto the board.
-// Puzzle(el, {img, cols, rows, fx, fy, peek, tol, seed, onMiss, onDone}) -> {show(part, pulse), destroy()}
+// Puzzle(el, {img, cols, rows, fx, fy, peek, tol, seed, onMiss, onDone}) -> {show(part, pulse), resume(), destroy()}
 (function () {
   'use strict';
   function rnd(seed) { var a = seed >>> 0; return function () { a = a + 0x6D2B79F5 | 0; var t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
@@ -133,13 +133,13 @@
     }
     function finish() {
       setTimeout(function () {
-        if (dead || !el.isConnected) return;
+        if (dead) return;
         clearTimeout(tm); ghost.style.clipPath = 'none'; ghost.style.opacity = 1; board.classList.add('full');
         P.forEach(function (p) { p.el.classList.add('melt'); });
-        setTimeout(function () { if (!dead && el.isConnected) { api.destroy(); o.onDone(); } }, 1500);
+        setTimeout(function () { if (!dead) { api.destroy(); o.onDone(); } }, 1500);
       }, 260);
     }
-    function resize() { if (!el.isConnected) return api.destroy(); if (Math.abs(el.clientWidth - lastW) > 2 && !drag) layout(); }
+    function resize() { if (!el.isConnected) return; if (Math.abs(el.clientWidth - lastW) > 2 && !drag) layout(); }
     el.addEventListener('pointerdown', down); el.addEventListener('pointermove', move);
     el.addEventListener('touchstart', function (e) { if (!dead && e.cancelable) e.preventDefault(); }, { passive: false }); // no scroll or zoom may steal the drag
     el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
@@ -154,6 +154,12 @@
         reveal([w / rows, 1 - (c + k) / cols, 1 - (w + k) / rows, c / cols], 5000);
         if (pulse) { P.forEach(function (z) { z.el.classList.remove('hint'); }); void p.el.offsetWidth; p.el.classList.add('hint'); }
         return true;
+      },
+      // the board was off the page and is back: a piece that was in the air returns to the tray
+      resume: function () {
+        if (dead) return;
+        if (drag) { var p = drag.p; drag = null; p.el.classList.remove('up', 'mv', 'loose'); p.loose = null; toSlot(p); }
+        layout();
       },
       destroy: function () { dead = true; window.removeEventListener('resize', resize); }
     };

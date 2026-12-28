@@ -254,7 +254,19 @@
   if (window.speechSynthesis) speechSynthesis.onvoiceschanged = function () { };
 
   // ---------- render helpers ----------
-  function render(html) { $app.innerHTML = html; window.scrollTo(0, 0); fillMedia($app); }
+  function render(html) { $app.innerHTML = html; window.scrollTo(0, 0); fillMedia($app); renderNav(); }
+  // Bottom menu, on every screen and also in the middle of a round. While a round is on hold it carries a button back to it.
+  var TABS = [['home', '🏠', 'בית'], ['games', '🎮', 'משחקים'], ['board', '🏆', 'תוצאות'], ['stats', '📊', 'במספרים'], ['add', '✍️', 'הוספה']];
+  var TAB_OF = { home: 'home', games: 'games', board: 'board', stats: 'stats', person: 'stats', kidp: 'stats', add: 'add' }; // other screens keep the tab they were opened from
+  var $nav = null;
+  function renderNav() {
+    if (!$nav) { $nav = document.createElement('nav'); $nav.className = 'nav'; $nav.setAttribute('aria-label', 'תפריט ראשי'); document.body.appendChild($nav); }
+    var inGame = !!GAME[S.screen], L = inGame ? null : S.live;
+    S.tab = inGame ? 'games' : TAB_OF[S.screen] || S.tab || 'home';
+    document.body.classList.toggle('paused', !!L);
+    $nav.innerHTML = (L ? '<button class="nav-back" data-go="round">▶️ חזרה למשחק: ' + gameById(L.g).t + (L.pids.join() !== activePids().join() ? ' (' + esc(L.pids.map(nm).join(' + ')) + ')' : '') + '</button>' : '') +
+      '<div class="nav-tabs">' + TABS.map(function (t) { return '<button data-go="' + t[0] + '"' + (t[0] === S.tab ? ' class="on" aria-current="page"' : '') + '><span>' + t[1] + '</span>' + t[2] + '</button>'; }).join('') + '</div>';
+  }
   function top(backTo, right) { return '<div class="top">' + (backTo ? '<button class="back" data-act="back" data-v="' + backTo + '">→ חזרה</button>' : '<span></span>') + (right || '') + '</div>'; }
   function meChip() { var me = current(); var t = S.shared && S.shared.length > 1 ? S.shared.map(nm).join(' + ') : (me ? nm(me) : 'מי משחק?'); return '<button class="chip" data-go="players">👤 ' + esc(t) + '</button>'; }
   function mediaTag(q, cls) {
@@ -472,6 +484,7 @@
       if (qs.length % pids.length) qs = qs.slice(0, qs.length - (qs.length % pids.length));
     } else qs = pickRound(gid, pids, n);
     if (!qs.length) { toast('אין עדיין שאלות כאן'); return; }
+    S.live = { g: gid, pids: pids };
     S.R = { g: gid, pids: pids, qs: qs, i: 0, pts: {}, max: 0, hint: false, ans: null, more: 0, log: [] };
     pids.forEach(function (p) { S.R.pts[p] = 0; });
     question();
@@ -491,7 +504,7 @@
       (q.g === 'tf' ? '<div class="opts2">' + q.opts.map(function (o, k) { return '<button class="opt ' + (k ? 'f' : 't') + '" data-act="ans" data-v="' + k + '"><span>' + (k ? '🤪' : '✅') + '</span>' + esc(o) + '</button>'; }).join('') + '</div>'
         : q.opts.map(function (o, k) { return '<button class="opt" data-act="ans" data-v="' + k + '">' + esc(o) + '</button>'; }).join('')) + '</div>';
     render(h);
-    if (kid && !R.spoken) { R.spoken = true; setTimeout(function () { speakQ(); }, 400); }
+    if (kid && !R.spoken) { R.spoken = true; setTimeout(function () { if (S.screen === 'q') speakQ(); }, 400); }
   }
   function speakQ() { var q = S.R.qs[S.R.i]; speak((q.quote ? q.quote + '. ' : '') + q.q + '. ' + q.opts.join(q.g === 'tf' ? ', או ' : '. ')); }
   function answer(k) {
@@ -504,7 +517,7 @@
     reveal();
     if (window.FX) { if (right) FX.right(pts, R.streak[p], R.hint); else FX.wrong(); }
   }
-  function reveal() {
+  function reveal(quiet) {
     S.screen = 'reveal';
     var R = S.R, q = R.qs[R.i], p = R.pids[R.i % R.pids.length], k = R.ans, right = k === q.ok, kid = isKid(p);
     var em = right ? (R.hint ? '👍' : '🎉') : '🙈';
@@ -517,14 +530,21 @@
       (q.ctx != null ? chatCtx(q.ctx, R.more) : '') +
       '<button class="btn" data-act="next">' + (R.i + 1 < R.qs.length ? 'לשאלה הבאה ←' : 'לסיכום ←') + '</button>';
     render(h);
-    if (kid) speak(title + (right ? '' : '. התשובה: ' + q.opts[q.ok]) + (q.g === 'tf' ? '. ' + q.reveal : ''));
+    if (kid && !quiet) speak(title + (right ? '' : '. התשובה: ' + q.opts[q.ok]) + (q.g === 'tf' ? '. ' + q.reveal : ''));
   }
   function next() {
     var R = S.R; R.i++; R.hint = false; R.ans = null; R.spoken = false;
     if (R.i < R.qs.length) return question();
     finish();
   }
+  function resumeRound() { // back to the round exactly where it was left
+    var L = S.live; if (!L) return go('games');
+    if (L.g === 'timeline') return S.T.at === 'tlr' ? tlReveal(true) : timeline();
+    if (L.g === 'puzzle') return S.P.at === 'pzr' ? pzReveal() : resumePuzzle();
+    return S.R.ans == null ? question() : reveal(true);
+  }
   function finish() {
+    S.live = null;
     var R = S.R; var per = R.max / R.pids.length;
     var scores = load('scores', []);
     var played = load('played', {}); played[today() + R.g + R.pids.join(',')] = 1; save('played', played);
@@ -557,6 +577,7 @@
     while (deck.length < n * pids.length && (media.length || quotes.length)) {
       if (media.length && (deck.length % 3 !== 2 || !quotes.length)) deck.push(media.shift()); else deck.push(quotes.shift());
     }
+    S.live = { g: 'timeline', pids: pids };
     S.T = { pids: pids, placed: [], deck: deck, i: 0, pts: {}, max: 0, hint: false, last: null, more: 0, sel: null };
     pids.forEach(function (p) { S.T.pts[p] = 0; });
     timeline();
@@ -645,6 +666,7 @@
   function axisScroll() { initTrack(); }
   function timeline() {
     S.screen = 'tl';
+    S.T.at = 'tl';
     var T = S.T, c = T.deck[T.i], p = T.pids[T.i % T.pids.length];
     var h = top('games', '<span class="mut">' + (T.i + 1) + ' / ' + T.deck.length + '</span>') + '<div class="prog"><i style="width:' + (100 * T.i / T.deck.length) + '%"></i></div>' +
       (T.pids.length > 1 ? '<div class="turn"><span class="dot" style="background:' + col(p) + '"></span>התור של ' + esc(nm(p)) + '</div>' : '') +
@@ -668,8 +690,9 @@
     tlReveal();
     if (window.FX) { if (d === 0) FX.right(pts, T.streak[p], T.hint); else if (d <= 2) FX.right(pts, 0, true); else FX.wrong(); }
   }
-  function tlReveal() {
+  function tlReveal(quiet) {
     S.screen = 'tlr';
+    S.T.at = 'tlr';
     var T = S.T, c = T.last.c, d = T.last.d;
     var em = d === 0 ? '🎯' : d === 1 ? '👏' : d === 2 ? '🙂' : '🙈';
     var tt = d === 0 ? 'בול בשנה!' : d === 1 ? 'כמעט! שנה אחת ליד' : d === 2 ? 'קרוב, שנתיים ליד' : 'רחוק הפעם';
@@ -680,7 +703,7 @@
       chatCtx(c.ctx, T.more) +
       '<button class="btn" data-act="tlnext">' + (T.i + 1 < T.deck.length ? 'לכרטיס הבא ←' : 'לסיכום ←') + '</button>';
     render(h); axisScroll();
-    if (isKid(T.last.p)) speak(tt);
+    if (isKid(T.last.p) && !quiet) speak(tt);
   }
   function tlNext() {
     var T = S.T; T.i++; T.hint = false; T.sel = null;
@@ -700,20 +723,26 @@
       var z = free.filter(function (q) { return !(sn[p] && sn[p]['pz' + q.id]); })[0] || free[Math.floor(Math.random() * free.length)];
       used[z.id] = 1; return z;
     });
+    S.live = { g: 'puzzle', pids: pids };
+    if (S.P && S.P.api) S.P.api.destroy();
     S.P = { pids: pids, deck: deck, i: 0, pts: {}, max: 0 };
     pids.forEach(function (p) { S.P.pts[p] = 0; });
     puzzle();
   }
+  function pzHead() {
+    var P = S.P, p = P.pids[P.i], kid = isKid(p), sz = pzSize(p);
+    return top('games', '<span class="mut">' + (sz[0] * sz[1]) + ' חלקים</span>') +
+      (P.pids.length > 1 ? '<div class="turn"><span class="dot" style="background:' + col(p) + '"></span>התור של ' + esc(nm(p)) + '</div>' : '') +
+      '<div class="pz-bar"><button class="tool" data-act="pzhint" data-v="part">🔍 חלק מהתמונה' + (kid ? '' : ' <span dir="ltr">(-2)</span>') + '</button><button class="tool" data-act="pzhint" data-v="all">🖼️ כל התמונה' + (kid ? '' : ' <span dir="ltr">(-5)</span>') + '</button></div>';
+  }
   function puzzle() {
     S.screen = 'pz';
     var P = S.P, z = P.deck[P.i], p = P.pids[P.i], kid = isKid(p), sz = pzSize(p);
-    P.miss = 0; P.cost = 0; P.t0 = 0; P.more = 0; P.api = null;
-    render(top('games', '<span class="mut">' + (sz[0] * sz[1]) + ' חלקים</span>') +
-      (P.pids.length > 1 ? '<div class="turn"><span class="dot" style="background:' + col(p) + '"></span>התור של ' + esc(nm(p)) + '</div>' : '') +
-      '<div class="pz-bar"><button class="tool" data-act="pzhint" data-v="part">🔍 חלק מהתמונה' + (kid ? '' : ' <span dir="ltr">(-2)</span>') + '</button><button class="tool" data-act="pzhint" data-v="all">🖼️ כל התמונה' + (kid ? '' : ' <span dir="ltr">(-5)</span>') + '</button></div>' +
+    P.miss = 0; P.cost = 0; P.t0 = 0; P.more = 0; P.api = null; P.at = 'pz'; P.ready = false; P.off = 0; P.t1 = 0;
+    render(pzHead() +
       '<div class="pz" id="pz"><div class="center" style="min-height:260px"><div class="spinner"></div></div></div>');
     var el = document.getElementById('pz');
-    el.style.height = Math.max(380, window.innerHeight - el.getBoundingClientRect().top - 32) + 'px';
+    P.el = el; pzFit(el);
     mediaUrl(z.id).then(function (u) {
       return new Promise(function (ok, no) { var im = new Image(); im.onload = function () { ok(im); }; im.onerror = no; im.src = u; });
     }).then(function (im) {
@@ -721,9 +750,20 @@
       P.t0 = Date.now();
       P.api = Puzzle(el, { img: im, cols: sz[0], rows: sz[1], fx: z.fx, fy: z.fy, peek: kid ? 5000 : 3000, tol: kid ? 0.85 : 0.6, seed: hash(z.id + p + today()),
         onMiss: function () { P.miss++; if (window.FX) FX.snd.tick(); },
-        onDone: function () { if (S.P === P) pzDone(); } });
+        onDone: function () { if (S.P !== P) return; if (el.isConnected) pzDone(); else { P.ready = true; P.t1 = Date.now(); } } });
       if (kid) speak('בואו נרכיב פאזל!');
     }).catch(function () { if (el.isConnected) { toast('התמונה לא נטענה, נסו שוב'); games(); } });
+  }
+  function pzFit(el) { el.style.height = Math.max(340, window.innerHeight - el.getBoundingClientRect().top - ($nav ? $nav.offsetHeight : 0) - 12) + 'px'; }
+  function pausePuzzle() { if (S.P && S.P.api && !S.P.off) S.P.off = Date.now(); } // the clock stops while another menu is open
+  function resumePuzzle() { // puts the same board back, with every piece where it was
+    var P = S.P, el = P.el, p = P.pids[P.i];
+    if (!P.api) return puzzle(); // left before the picture was loaded
+    if (P.off) { P.t0 += (P.t1 || Date.now()) - P.off; P.off = 0; }
+    if (P.ready) { P.ready = false; P.t1 = 0; return pzDone(); }
+    S.screen = 'pz';
+    render(pzHead());
+    $app.appendChild(el); pzFit(el); P.api.resume();
   }
   function pzHint(v) { // shows for 5 seconds; free for kids, costs adults points
     var P = S.P; if (!P || !P.api) return;
@@ -745,7 +785,9 @@
   }
   function pzReveal() {
     S.screen = 'pzr';
-    var P = S.P, p = P.pids[P.i], z = P.deck[P.i], kid = isKid(p);
+    var P = S.P;
+    P.at = 'pzr';
+    var p = P.pids[P.i], z = P.deck[P.i], kid = isKid(p);
     var time = Math.floor(P.sec / 60) + ':' + pad(P.sec % 60);
     render(top('games') + '<div class="res"><div class="em">🧩</div><h2>' + (kid ? 'כל הכבוד ' + esc(nm(p)) + '!' : 'הפאזל מוכן!') + '</h2><div class="mut">+' + P.last + ' נקודות · ' + time + ' דקות' + (kid ? '' : ' · ' + (P.miss === 0 ? 'בלי טעויות' : P.miss === 1 ? 'טעות אחת' : P.miss + ' טעויות')) + '</div>' + (P.record ? '<div class="pill">⏱️ שיא אישי חדש</div>' : '') + '</div>' +
       '<div style="margin-top:10px">' + mediaTag({ img: z.id }) + '</div>' + (z.ctx != null ? chatCtx(z.ctx, P.more) : '') +
@@ -873,8 +915,7 @@
     if (x.summary) h += '<div class="card"><h3>🎤 הסיכום המשעשע</h3><div>' + esc(x.summary) + '</div></div>';
     render(h);
   }
-  function peek(i, keep) {
-    if (!keep) S.peekBack = S.screen === 'person' || S.screen === 'kidp' ? S.screen : 'stats';
+  function peek(i) {
     S.screen = 'peek'; S.peekI = i; S.more = S.more || 0;
     render(top('stats') + chatCtx(i, S.more));
   }
@@ -906,33 +947,40 @@
 
   // ---------- navigation history (phone back button = one screen back, scroll position kept) ----------
   if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+  try { history.replaceState({ kn: 0 }, ''); } catch (x) {}
   var NAV = [], GAME = { splash: 1, q: 1, reveal: 1, score: 1, tl: 1, tlr: 1, pz: 1, pzr: 1 };
   function navKey() { var s = S.screen; if (GAME[s]) return 'game'; if (s === 'person') return 'person:' + S.personId; if (s === 'kidp') return 'kidp:' + S.kidId; if (s === 'peek') return 'peek:' + S.peekI; return s || ''; }
-  function snap() { return { k: navKey(), s: GAME[S.screen] ? 'games' : S.screen, pid: S.personId, kid: S.kidId, pi: S.peekI, more: S.more || 0, y: window.scrollY }; }
+  function snap() { return { k: navKey(), s: GAME[S.screen] ? 'round' : S.screen, pid: S.personId, kid: S.kidId, pi: S.peekI, more: S.more || 0, y: window.scrollY }; }
   function navPush(e) { e = e || snap(); NAV.push(e); try { history.pushState({ kn: NAV.length }, ''); } catch (x) {} }
   function restore(e) {
     S.more = 0;
     if (e.s === 'person') { S.personId = e.pid; person(e.pid); }
     else if (e.s === 'kidp') { S.kidId = e.kid; kidPage(e.kid); }
-    else if (e.s === 'peek') { S.more = e.more; S.personId = e.pid; S.kidId = e.kid; peek(e.pi, true); }
+    else if (e.s === 'peek') { S.more = e.more; S.personId = e.pid; S.kidId = e.kid; peek(e.pi); }
     else go(e.s || 'home');
     var y = e.y || 0, t0 = Date.now(), moved = false;
     var onUser = function () { moved = true; };
     window.addEventListener('touchstart', onUser, { once: true, passive: true }); window.addEventListener('wheel', onUser, { once: true, passive: true });
     (function again() { if (moved) return; window.scrollTo(0, y); if (Math.abs(window.scrollY - y) > 2 && Date.now() - t0 < 1500) setTimeout(again, 120); })();
   }
-  window.addEventListener('popstate', function () {
+  window.addEventListener('popstate', function (ev) {
     if (!B) return;
     document.querySelectorAll('.splash').forEach(function (x) { x.remove(); });
     if (S.introAbort) S.introAbort();
     if (window.speechSynthesis) try { speechSynthesis.cancel(); } catch (x) {}
-    var e = NAV.pop(); if (e) restore(e);
+    jumping = 0; pausePuzzle();
+    var d = ev.state && ev.state.kn || 0, e = NAV[d]; // a jump can go back several screens at once
+    if (e) { NAV.length = d; restore(e); } else try { history.replaceState({ kn: NAV.length }, ''); } catch (x) {}
   });
-  function goBack(fallback) { if (NAV.length) history.back(); else go(fallback || 'home'); }
+  var jumping = 0; // a quick double tap must not go back twice
+  function jump(n) { if (Date.now() - jumping < 500) return; jumping = Date.now(); history.go(n); }
+  function navFind(k) { for (var i = NAV.length - 1; i >= 0; i--) if (NAV[i].k === k) return i; return -1; }
+  function goBack(fallback) { if (NAV.length) jump(-1); else go(fallback || 'home'); }
 
   // ---------- events ----------
   function go(s) {
     S.more = 0;
+    if (s === 'round') return resumeRound();
     if (s === 'home') return home();
     if (s === 'players') return players();
     if (s === 'games') return current() ? games() : players();
@@ -944,13 +992,20 @@
     var el = e.target.closest('[data-go],[data-act]'); if (!el) return;
     if (el.closest('.intro')) return;
     if (el.getAttribute('data-act') === 'back') return goBack(el.getAttribute('data-v'));
-    var tg = el.getAttribute('data-go'); if (tg && NAV.length && NAV[NAV.length - 1].k === tg) return history.back();
+    var tg = el.getAttribute('data-go');
+    if (tg) {
+      if (tg === navKey()) return window.scrollTo(0, 0);
+      if (window.speechSynthesis) try { speechSynthesis.cancel(); } catch (x) {}
+      var at = navFind(tg === 'round' ? 'game' : tg); if (at >= 0) return jump(at - NAV.length); // already open further back: return to it
+      if (tg === 'games' && !current()) toast('קודם בוחרים מי משחק');
+      pausePuzzle();
+    }
     var before = snap();
     handle(el);
     var k = navKey(); if (k !== before.k && !(before.k === 'game' && k === 'game')) navPush(before);
   });
   function handle(el) {
-    var g = el.getAttribute('data-go'); if (g) { if (S.screen === 'peek' && g === 'stats' && S.peekBack) { var pb = S.peekBack; S.peekBack = null; if (pb === 'person') return person(S.personId); if (pb === 'kidp') return kidPage(S.kidId); } return go(g); }
+    var g = el.getAttribute('data-go'); if (g) return go(g);
     var a = el.getAttribute('data-act'), v = el.getAttribute('data-v');
     if (a === 'pmode') { S.pmode = v; players(); }
     else if (a === 'pick') { save('me', v); S.shared = null; games(); }
