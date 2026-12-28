@@ -120,6 +120,8 @@
     { id: 'daily', ic: '☀️', t: 'השאלות של היום', d: 'סבב חדש כל יום, מכל הסוגים', kid: true },
     { id: 'timeline', ic: '🕰️', t: 'ציר הזמן', d: 'ממקמים תמונות והודעות על ציר הזמן', kid: true },
     { id: 'who', ic: '💬', t: 'מי כתב את זה?', d: 'ציטוטים אמיתיים מהצ\'אט' },
+    { id: 'tf', ic: '🤪', t: 'אמת או שטות', d: 'זה באמת קרה, או שהמשחק המציא?', kid: true },
+    { id: 'puzzle', ic: '🧩', t: 'פאזל', d: 'מרכיבים תמונה מהקבוצה. מספר החלקים לפי הגיל', kid: true },
     { id: 'pics', ic: '📸', t: 'תמונות וסרטונים', d: 'מי בתמונה, מי שלח ומתי זה צולם', kid: true },
     { id: 'fun', ic: '😂', t: 'מצחיקים, טיולים וסלטים', d: 'הרגעים הכי משעשעים של המשפחה' },
     { id: 'bday', ic: '🎂', t: 'ימי הולדת', d: 'של מי, ומתי חוגגים', kid: true },
@@ -135,12 +137,13 @@
     var byG = function (gs) { return Q.filter(function (q) { return gs.indexOf(q.g) >= 0 && lv(q); }); };
     if (game === 'who') return byG(['who']);
     if (game === 'pics') return byG(['photo', 'media', 'kid', 'tag']).filter(function (q) { return q.img || q.vid; });
+    if (game === 'tf') return byG(['tf']);
     if (game === 'fun') return byG(['fun', 'trip']);
     if (game === 'bday') return byG(['bday']);
     if (game === 'count') return byG(['count']);
     if (game === 'family') return familyQuestions().filter(lv);
-    // daily / weekly: everything (the weekly challenge stays without tag questions, so a running week doesn't change)
-    if (game === 'weekly') Q = Q.filter(function (q) { return q.g !== 'tag'; });
+    // daily / weekly: everything (the weekly challenge stays without tag and tf questions, so a running week doesn't change)
+    if (game === 'weekly') Q = Q.filter(function (q) { return q.g !== 'tag' && q.g !== 'tf'; });
     return Q.filter(lv).concat(familyQuestions().filter(lv));
   }
   // ---------- tagged photos (B.tags = {media id: [people in it]}) ----------
@@ -181,7 +184,7 @@
     var out = [];
     if (game === 'daily' || game === 'weekly') {
       var used = {};
-      var order = kid ? ['kid', 'photo', 'tag', 'bday', 'kid', 'family', 'photo', 'kid', 'bday', 'photo', 'kid'] : ['who', 'photo', 'fun', 'tag', 'media', 'when', 'who', 'trip', 'count', 'bday', 'fun', 'family'];
+      var order = kid ? ['kid', 'photo', 'tag', 'tf', 'bday', 'kid', 'family', 'photo', 'kid', 'bday', 'photo', 'kid'] : ['who', 'photo', 'fun', 'tag', 'tf', 'media', 'when', 'who', 'trip', 'count', 'bday', 'fun', 'family'];
       order.forEach(function (g) {
         if (out.length >= n) return;
         for (var i = 0; i < scored.length; i++) { var q = scored[i]; if (!used[q.id] && q.g === g) { used[q.id] = 1; out.push(q); return; } }
@@ -191,12 +194,22 @@
       if (!kid && pids.length === 1 && n >= 3 && game === 'daily') {
         var sq = selfQuote(pids[0], r); if (sq) out[Math.min(2, out.length - 1)] = sq;
       }
-    } else {
+    } else if (game === 'tf') out = pickTf(scored, n);
+    else {
       var shown = {}; // the same photo can have several questions: one per round is enough
       var once = scored.filter(function (q) { var m = q.img || q.vid; if (!m) return true; if (shown[m]) return false; shown[m] = 1; return true; });
       out = (once.length < n ? scored : once).slice(0, n);
     }
     return shuffle(out, r).map(function (q) { return prepare(q, pids, r); });
+  }
+  function pickTf(list, n) { // no picture twice in a round, and never all-true or all-nonsense
+    var pics = {}, out = [], rest = [];
+    list.forEach(function (q) { if (out.length < n && !(q.img && pics[q.img])) { out.push(q); if (q.img) pics[q.img] = 1; } else rest.push(q); });
+    if (out.length >= 3 && out.every(function (q) { return q.ok === out[0].ok; })) {
+      var alt = rest.filter(function (q) { return q.ok !== out[0].ok && !(q.img && pics[q.img]); })[0];
+      if (alt) out[out.length - 1] = alt;
+    }
+    return out;
   }
   function selfQuote(pid, r) {
     var mine = B.q.filter(function (q) { return q.g === 'who' && q.about[0] === pid; });
@@ -450,6 +463,7 @@
   function startGame2(gid) {
     var pids = activePids(); var n = S.len || load('len', 5);
     if (gid === 'timeline') return startTimeline(pids, n);
+    if (gid === 'puzzle') return startPuzzle(pids);
     var qs;
     if (pids.length > 1) {
       var per = pids.map(function (p) { return pickRound(gid, [p], n); });
@@ -468,16 +482,17 @@
     var h = top('games', '<span class="mut">' + (R.i + 1) + ' / ' + R.qs.length + '</span>') +
       '<div class="prog"><i style="width:' + (100 * R.i / R.qs.length) + '%"></i></div>' +
       (R.pids.length > 1 ? '<div class="turn"><span class="dot" style="background:' + col(p) + '"></span>התור של ' + esc(nm(p)) + '</div>' : '') +
-      '<div class="' + (kid ? 'kid' : '') + '">' + mediaTag(q) +
-      (q.quote ? '<div class="quote">"' + esc(q.quote) + '"</div>' : '') +
+      '<div class="' + (kid ? 'kid' : '') + (q.g === 'tf' ? ' tfpic' : '') + '">' + mediaTag(q) +
+      (q.g === 'tf' && q.quote ? '<div class="tfq"><div class="bub"><div class="who" style="color:' + col(q.by) + '">' + esc(nm(q.by)) + '</div>' + esc(q.quote) + '</div></div>' : q.quote ? '<div class="quote">"' + esc(q.quote) + '"</div>' : '') +
       '<div class="qtext">' + esc(q.q) + '</div>' +
       '<div class="tools"><button class="tool" data-act="speak">🔊 הקראה</button><button class="tool ' + (R.hint ? 'used' : '') + '" data-act="hint">💡 רמז (חצי נקודות)</button></div>' +
       (R.hint ? '<div class="hintbox">💡 ' + esc(q.hint) + '</div>' : '') +
-      q.opts.map(function (o, k) { return '<button class="opt" data-act="ans" data-v="' + k + '">' + esc(o) + '</button>'; }).join('') + '</div>';
+      (q.g === 'tf' ? '<div class="opts2">' + q.opts.map(function (o, k) { return '<button class="opt ' + (k ? 'f' : 't') + '" data-act="ans" data-v="' + k + '"><span>' + (k ? '🤪' : '✅') + '</span>' + esc(o) + '</button>'; }).join('') + '</div>'
+        : q.opts.map(function (o, k) { return '<button class="opt" data-act="ans" data-v="' + k + '">' + esc(o) + '</button>'; }).join('')) + '</div>';
     render(h);
     if (kid && !R.spoken) { R.spoken = true; setTimeout(function () { speakQ(); }, 400); }
   }
-  function speakQ() { var q = S.R.qs[S.R.i]; speak((q.quote ? q.quote + '. ' : '') + q.q + '. ' + q.opts.join('. ')); }
+  function speakQ() { var q = S.R.qs[S.R.i]; speak((q.quote ? q.quote + '. ' : '') + q.q + '. ' + q.opts.join(q.g === 'tf' ? ', או ' : '. ')); }
   function answer(k) {
     var R = S.R, q = R.qs[R.i], p = R.pids[R.i % R.pids.length];
     var right = k === q.ok; var pts = right ? (R.hint ? POINTS / 2 : POINTS) : 0;
@@ -493,14 +508,15 @@
     var R = S.R, q = R.qs[R.i], p = R.pids[R.i % R.pids.length], k = R.ans, right = k === q.ok, kid = isKid(p);
     var em = right ? (R.hint ? '👍' : '🎉') : '🙈';
     var title = right ? (kid ? 'כל הכבוד ' + nm(p) + '!' : (R.hint ? 'נכון, עם רמז' : 'נכון!')) : (kid ? 'כמעט!' : 'לא הפעם');
+    var tfq = q.g === 'tf' && (q.quote ? '<div class="tfq"><div class="bub"><div class="who" style="color:' + col(q.by) + '">' + esc(nm(q.by)) + '</div>' + esc(q.quote) + '</div></div>' : mediaTag(q) + '<div class="qtext">' + esc(q.q) + '</div>');
     var h = top('games', '<span class="mut">' + (R.i + 1) + ' / ' + R.qs.length + '</span>') +
       '<div class="res"><div class="em">' + em + '</div><h2>' + esc(title) + '</h2><div class="mut">' + (right ? '+' + (R.hint ? POINTS / 2 : POINTS) + ' נקודות' : 'התשובה: ' + esc(q.opts[q.ok])) + '</div></div>' +
-      '<div class="' + (kid ? 'kid' : '') + '">' + q.opts.map(function (o, j) { return '<div class="opt ' + (j === q.ok ? 'ok' : (j === k ? 'bad' : '')) + '">' + esc(o) + '</div>'; }).join('') + '</div>' +
+      '<div class="' + (kid ? 'kid' : '') + (tfq ? ' tfpic' : '') + '">' + (tfq ? (q.quote && q.ok === 0 ? '' : tfq) : q.opts.map(function (o, j) { return '<div class="opt ' + (j === q.ok ? 'ok' : (j === k ? 'bad' : '')) + '">' + esc(o) + '</div>'; }).join('')) + '</div>' +
       (q.reveal ? '<div class="reveal">' + esc(q.reveal) + '</div>' : '') +
       (q.ctx != null ? chatCtx(q.ctx, R.more) : '') +
       '<button class="btn" data-act="next">' + (R.i + 1 < R.qs.length ? 'לשאלה הבאה ←' : 'לסיכום ←') + '</button>';
     render(h);
-    if (kid) speak(title + (right ? '' : '. התשובה: ' + q.opts[q.ok]));
+    if (kid) speak(title + (right ? '' : '. התשובה: ' + q.opts[q.ok]) + (q.g === 'tf' ? '. ' + q.reveal : ''));
   }
   function next() {
     var R = S.R; R.i++; R.hint = false; R.ans = null; R.spoken = false;
@@ -671,6 +687,76 @@
     finish();
   }
 
+  // ---------- jigsaw puzzle (board itself in puzzle.js) ----------
+  var PZ_POINTS = 20;
+  function pzSize(p) { var pl = player(p); if (!pl || !pl.kid) return [5, 6]; var a = parseFloat(pl.age); return a < 5 ? [2, 3] : a < 7 ? [3, 4] : [4, 5]; }
+  function startPuzzle(pids) { // one puzzle per player
+    var r = rng(today() + '|pz|' + pids.join(',')), sn = seen(), used = {}, all = shuffle(B.puz || [], r);
+    if (!all.length || !window.Puzzle) { toast('הפאזל לא נטען, נסו לרענן'); return games(); }
+    var deck = pids.map(function (p) {
+      var free = all.filter(function (z) { return !used[z.id]; });
+      var z = free.filter(function (q) { return !(sn[p] && sn[p]['pz' + q.id]); })[0] || free[Math.floor(Math.random() * free.length)];
+      used[z.id] = 1; return z;
+    });
+    S.P = { pids: pids, deck: deck, i: 0, pts: {}, max: 0 };
+    pids.forEach(function (p) { S.P.pts[p] = 0; });
+    puzzle();
+  }
+  function puzzle() {
+    S.screen = 'pz';
+    var P = S.P, z = P.deck[P.i], p = P.pids[P.i], kid = isKid(p), sz = pzSize(p);
+    P.miss = 0; P.hint = false; P.t0 = 0; P.more = 0; P.api = null;
+    render(top('games', '<span class="mut">' + (sz[0] * sz[1]) + ' חלקים</span>') +
+      (P.pids.length > 1 ? '<div class="turn"><span class="dot" style="background:' + col(p) + '"></span>התור של ' + esc(nm(p)) + '</div>' : '') +
+      '<div class="pz-bar"><span class="mut small">' + (kid ? 'גררו כל חלק למקום שלו 👆' : 'מציצים 3 שניות ומרכיבים. פחות טעויות, יותר נקודות') + '</span><button class="tool" id="pzhint" data-act="pzhint">' + (kid ? '💡 איפה זה?' : '💡 התמונה (חצי נקודות)') + '</button></div>' +
+      '<div class="pz" id="pz"><div class="center" style="min-height:260px"><div class="spinner"></div></div></div>');
+    var el = document.getElementById('pz');
+    el.style.height = Math.max(380, window.innerHeight - el.getBoundingClientRect().top - 32) + 'px';
+    mediaUrl(z.id).then(function (u) {
+      return new Promise(function (ok, no) { var im = new Image(); im.onload = function () { ok(im); }; im.onerror = no; im.src = u; });
+    }).then(function (im) {
+      if (!el.isConnected) return;
+      P.t0 = Date.now();
+      P.api = Puzzle(el, { img: im, cols: sz[0], rows: sz[1], fx: z.fx, fy: z.fy, ghost: kid, peek: kid ? 0 : 3000, tol: kid ? 0.75 : 0.5, seed: hash(z.id + p + today()),
+        onMiss: function () { P.miss++; if (window.FX) { FX.snd.whoosh(); FX.buzz(25); } },
+        onDone: function () { if (S.P === P) pzDone(); } });
+      if (kid) speak('בואו נרכיב פאזל!');
+    }).catch(function () { if (el.isConnected) { toast('התמונה לא נטענה, נסו שוב'); games(); } });
+  }
+  function pzHint() {
+    var P = S.P; if (!P || !P.api) return;
+    if (isKid(P.pids[P.i])) return P.api.hint();
+    if (P.hint) return;
+    P.hint = true; P.api.ghost(true); document.getElementById('pzhint').classList.add('used');
+  }
+  function pzDone() {
+    var P = S.P, p = P.pids[P.i], z = P.deck[P.i], kid = isKid(p);
+    P.sec = Math.max(1, Math.round((Date.now() - P.t0) / 1000));
+    // kids always get full points; adults lose a point for every 2 mistakes after the first 3
+    var pts = kid ? PZ_POINTS : Math.max(PZ_POINTS / 2, PZ_POINTS - Math.ceil(Math.max(0, P.miss - 3) / 2));
+    if (P.hint) pts = Math.floor(pts / 2);
+    P.last = pts; P.pts[p] += pts; P.max += PZ_POINTS;
+    markSeen(p, 'pz' + z.id);
+    var best = load('pzbest', {}); P.record = !!best[p] && P.sec < best[p]; if (!best[p] || P.sec < best[p]) { best[p] = P.sec; save('pzbest', best); }
+    pzReveal();
+    if (window.FX) { FX.right(pts, 0, false); FX.cannons(50); }
+    if (kid) speak('כל הכבוד ' + nm(p) + '! הפאזל מוכן');
+  }
+  function pzReveal() {
+    S.screen = 'pzr';
+    var P = S.P, p = P.pids[P.i], z = P.deck[P.i], kid = isKid(p);
+    var time = Math.floor(P.sec / 60) + ':' + pad(P.sec % 60);
+    render(top('games') + '<div class="res"><div class="em">🧩</div><h2>' + (kid ? 'כל הכבוד ' + esc(nm(p)) + '!' : 'הפאזל מוכן!') + '</h2><div class="mut">+' + P.last + ' נקודות · ' + time + ' דקות' + (kid ? '' : ' · ' + (P.miss === 0 ? 'בלי טעויות' : P.miss === 1 ? 'טעות אחת' : P.miss + ' טעויות')) + '</div>' + (P.record ? '<div class="pill">⏱️ שיא אישי חדש</div>' : '') + '</div>' +
+      '<div style="margin-top:10px">' + mediaTag({ img: z.id }) + '</div>' + (z.ctx != null ? chatCtx(z.ctx, P.more) : '') +
+      '<button class="btn" data-act="pznext">' + (P.i + 1 < P.deck.length ? 'לפאזל של ' + esc(nm(P.pids[P.i + 1])) + ' ←' : 'לסיכום ←') + '</button>');
+  }
+  function pzNext() {
+    var P = S.P; P.i++;
+    if (P.i < P.deck.length) return puzzle();
+    S.R = { g: 'puzzle', pids: P.pids, pts: P.pts, max: P.max };
+    finish();
+  }
+
   // ---------- leaderboard ----------
   function board() {
     S.screen = 'board';
@@ -787,7 +873,7 @@
 
   // ---------- navigation history (phone back button = one screen back, scroll position kept) ----------
   if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
-  var NAV = [], GAME = { splash: 1, q: 1, reveal: 1, score: 1, tl: 1, tlr: 1 };
+  var NAV = [], GAME = { splash: 1, q: 1, reveal: 1, score: 1, tl: 1, tlr: 1, pz: 1, pzr: 1 };
   function navKey() { var s = S.screen; if (GAME[s]) return 'game'; if (s === 'person') return 'person:' + S.personId; if (s === 'kidp') return 'kidp:' + S.kidId; if (s === 'peek') return 'peek:' + S.peekI; return s || ''; }
   function snap() { return { k: navKey(), s: GAME[S.screen] ? 'games' : S.screen, pid: S.personId, kid: S.kidId, pi: S.peekI, more: S.more || 0, y: window.scrollY }; }
   function navPush(e) { e = e || snap(); NAV.push(e); try { history.pushState({ kn: NAV.length }, ''); } catch (x) {} }
@@ -844,11 +930,13 @@
     else if (a === 'hint') { if (!S.R.hint) { S.R.hint = true; question(); } }
     else if (a === 'speak') speakQ();
     else if (a === 'next') next();
-    else if (a === 'more') { if (S.screen === 'reveal') { S.R.more += 10; reveal(); } else if (S.screen === 'tlr') { S.T.more += 10; tlReveal(); } else if (S.screen === 'peek') { S.more = (S.more || 0) + 10; var y = window.scrollY; peek(S.peekI); window.scrollTo(0, y); } }
+    else if (a === 'more') { if (S.screen === 'reveal') { S.R.more += 10; reveal(); } else if (S.screen === 'tlr') { S.T.more += 10; tlReveal(); } else if (S.screen === 'pzr') { S.P.more += 10; var yz = window.scrollY; pzReveal(); window.scrollTo(0, yz); } else if (S.screen === 'peek') { S.more = (S.more || 0) + 10; var y = window.scrollY; peek(S.peekI); window.scrollTo(0, y); } }
     else if (a === 'pickyr') pickYear(+v);
     else if (a === 'tlhint') { if (!S.T.hint) { S.T.hint = true; timeline(); } }
     else if (a === 'tlspeak') { var c = S.T.deck[S.T.i]; speak((c.k === 'quote' ? c.x + '. ' : '') + 'איפה זה על ציר הזמן?'); }
     else if (a === 'tlnext') tlNext();
+    else if (a === 'pzhint') pzHint();
+    else if (a === 'pznext') pzNext();
     else if (a === 'bm') { S.bm = v; board(); }
     else if (a === 'bg') { S.bg = v; board(); }
     else if (a === 'person') { S.personId = v; person(v); }
