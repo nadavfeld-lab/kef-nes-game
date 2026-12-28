@@ -1,5 +1,5 @@
 // Jigsaw puzzle: real interlocking pieces, dragged by finger from the tray onto the board.
-// Puzzle(el, {img, cols, rows, fx, fy, ghost, tol, seed, onMiss, onDone}) -> {ghost(on), hint(), destroy()}
+// Puzzle(el, {img, cols, rows, fx, fy, peek, tol, seed, onMiss, onDone}) -> {show(part, pulse), destroy()}
 (function () {
   'use strict';
   function rnd(seed) { var a = seed >>> 0; return function () { a = a + 0x6D2B79F5 | 0; var t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
@@ -8,7 +8,7 @@
     var img = o.img, r = rnd(o.seed || 1), dpr = Math.min(2, window.devicePixelRatio || 1);
     var asp = Math.max(0.75, Math.min(1.34, img.naturalWidth / img.naturalHeight));
     var cols = asp > 1 ? o.rows : o.cols, rows = asp > 1 ? o.cols : o.rows, n = cols * rows;
-    var ghostOn = !!o.ghost, peek = !!o.peek, drag = null, sel = null, left = n, dead = false, G = {}, lastW = 0;
+    var tm = 0, drag = null, sel = null, left = n, dead = false, G = {}, lastW = 0;
     var i, x, y;
     // tab direction of every inner edge: +1 = bulges right/down
     var V = [], H = [];
@@ -19,8 +19,8 @@
     for (i = n - 1; i > 0; i--) { var j = Math.floor(r() * (i + 1)), t = order[i]; order[i] = order[j]; order[j] = t; }
     order.forEach(function (k, s) { P[k].slot = s; });
 
-    el.innerHTML = '<div class="pz-board"><canvas class="pz-ghost"></canvas><div class="pz-cell"></div></div>';
-    var board = el.firstChild, ghost = board.firstChild, cell = board.lastChild;
+    el.innerHTML = '<div class="pz-board"><canvas class="pz-ghost"></canvas><div class="pz-cell"></div><div class="pz-note">👀 זכרו את התמונה!</div></div>';
+    var board = el.firstChild, ghost = board.firstChild, cell = board.children[1];
     P.forEach(function (p) { p.el = document.createElement('canvas'); p.el.className = 'pz-p'; el.appendChild(p.el); });
 
     function edge(ctx, x0, y0, dx, dy, nx, ny, L, s, sign) {
@@ -66,7 +66,6 @@
       board.style.cssText = 'left:' + G.bx + 'px;top:' + G.by + 'px;width:' + bw + 'px;height:' + bh + 'px';
       ghost.width = bw * dpr; ghost.height = bh * dpr;
       var g = ghost.getContext('2d'); g.scale(dpr, dpr); drawImg(g, 0, 0);
-      showGhost();
       cell.style.width = G.pw + 'px'; cell.style.height = G.ph + 'px';
       P.forEach(function (p) {
         var cv = p.el; cv.width = Math.ceil(G.cw * dpr); cv.height = Math.ceil(G.ch * dpr); cv.style.width = G.cw + 'px'; cv.style.height = G.ch + 'px';
@@ -77,7 +76,11 @@
         if (p.done) { var hh = home(p); put(p, hh[0], hh[1], 1); } else if (p.loose) put(p, G.bx + p.loose[0] * G.bw, G.by + p.loose[1] * G.bh, 1); else toSlot(p);
       });
     }
-    function showGhost() { ghost.style.opacity = peek ? 1 : ghostOn ? 0.34 : 0; }
+    function reveal(area, ms) { // area = [top, right, bottom, left] as fractions to hide, or null for everything
+      ghost.style.clipPath = area ? 'inset(' + area.map(function (v) { return (v * 100).toFixed(2) + '%'; }).join(' ') + ' round 6px)' : 'none';
+      ghost.style.opacity = 1; clearTimeout(tm);
+      tm = setTimeout(function () { tm = 0; if (left && !dead) ghost.style.opacity = 0; }, ms);
+    }
 
     function local(e) { var b = el.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; }
     function inBoard(x, y) { return x > G.bx - 6 && x < G.bx + G.bw + 6 && y > G.by - 6 && y < G.by + G.bh + 6; }
@@ -131,7 +134,7 @@
     function finish() {
       setTimeout(function () {
         if (dead || !el.isConnected) return;
-        ghost.style.opacity = 1; board.classList.add('full');
+        clearTimeout(tm); ghost.style.clipPath = 'none'; ghost.style.opacity = 1; board.classList.add('full');
         P.forEach(function (p) { p.el.classList.add('melt'); });
         setTimeout(function () { if (!dead && el.isConnected) { api.destroy(); o.onDone(); } }, 1500);
       }, 260);
@@ -142,17 +145,20 @@
     el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
     window.addEventListener('resize', resize);
     var api = {
-      ghost: function (on) { ghostOn = on; showGhost(); },
-      hint: function () { // pulse one piece and the place it belongs to
-        var open = P.filter(function (p) { return !p.done; }); if (!open.length || drag) return;
-        var p = open[Math.floor(Math.random() * open.length)];
-        P.forEach(function (z) { z.el.classList.remove('hint'); }); cell.classList.remove('on'); void cell.offsetWidth;
-        cell.style.left = p.c * G.pw + 'px'; cell.style.top = p.r * G.ph + 'px'; cell.classList.add('on'); p.el.classList.add('hint');
+      // show the whole picture, or only the area around a piece that is still missing; false while something is already shown
+      show: function (part, pulse) {
+        if (tm || dead || !left) return false;
+        var open = P.filter(function (p) { return !p.done; }), p = open[Math.floor(Math.random() * open.length)];
+        if (!part) { reveal(null, 5000); return true; }
+        var k = n > 6 ? 2 : 1, c = Math.min(p.c, cols - k), w = Math.min(p.r, rows - k);
+        reveal([w / rows, 1 - (c + k) / cols, 1 - (w + k) / rows, c / cols], 5000);
+        if (pulse) { P.forEach(function (z) { z.el.classList.remove('hint'); }); void p.el.offsetWidth; p.el.classList.add('hint'); }
+        return true;
       },
       destroy: function () { dead = true; window.removeEventListener('resize', resize); }
     };
     layout();
-    if (peek) setTimeout(function () { peek = false; if (left) showGhost(); }, o.peek); // a short look at the full picture first
+    if (o.peek) reveal(null, o.peek); // a short look at the full picture first
     return api;
   };
 })();
