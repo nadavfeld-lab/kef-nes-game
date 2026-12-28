@@ -122,7 +122,7 @@
     { id: 'who', ic: '💬', t: 'מי כתב את זה?', d: 'ציטוטים אמיתיים מהצ\'אט' },
     { id: 'tf', ic: '🤪', t: 'אמת או שטות', d: 'זה באמת קרה, או שהמשחק המציא?', kid: true },
     { id: 'puzzle', ic: '🧩', t: 'פאזל', d: 'מרכיבים תמונה מהקבוצה. מספר החלקים לפי הגיל', kid: true },
-    { id: 'pics', ic: '📸', t: 'תמונות וסרטונים', d: 'מי שלח ומתי זה צולם', kid: true },
+    { id: 'pics', ic: '📸', t: 'תמונות וסרטונים', d: 'מי בתמונה, מי שלח ומתי זה צולם', kid: true },
     { id: 'fun', ic: '😂', t: 'מצחיקים, טיולים וסלטים', d: 'הרגעים הכי משעשעים של המשפחה' },
     { id: 'bday', ic: '🎂', t: 'ימי הולדת', d: 'של מי, ומתי חוגגים', kid: true },
     { id: 'count', ic: '🔢', t: 'כמה?', d: 'מנחשים מספרים מהצ\'אט' },
@@ -136,16 +136,31 @@
     var lv = function (q) { return kid ? (q.lvl === 'k' || q.lvl === 'b') : (q.lvl === 'a' || q.lvl === 'b'); };
     var byG = function (gs) { return Q.filter(function (q) { return gs.indexOf(q.g) >= 0 && lv(q); }); };
     if (game === 'who') return byG(['who']);
-    if (game === 'pics') return byG(['photo', 'media', 'kid']).filter(function (q) { return q.img || q.vid; });
+    if (game === 'pics') return byG(['photo', 'media', 'kid', 'tag']).filter(function (q) { return q.img || q.vid; });
     if (game === 'tf') return byG(['tf']);
     if (game === 'fun') return byG(['fun', 'trip']);
     if (game === 'bday') return byG(['bday']);
     if (game === 'count') return byG(['count']);
     if (game === 'family') return familyQuestions().filter(lv);
-    // daily / weekly: everything (weekly without 'tf', so adding it did not change a challenge people already played)
-    if (game === 'weekly') Q = Q.filter(function (q) { return q.g !== 'tf'; });
+    // daily / weekly: everything (the weekly challenge stays without tag and tf questions, so a running week doesn't change)
+    if (game === 'weekly') Q = Q.filter(function (q) { return q.g !== 'tag' && q.g !== 'tf'; });
     return Q.filter(lv).concat(familyQuestions().filter(lv));
   }
+  // ---------- tagged photos (B.tags = {media id: [people in it]}) ----------
+  function inPhoto(q, p) { var t = B.tags && q.img && B.tags[q.img]; return !!t && t.indexOf(p) >= 0; }
+  function photosOf(p) { // oldest first
+    if (!S.photoMsg) { S.photoMsg = {}; B.msgs.forEach(function (m, i) { var id = m[4] && B.fileIds[m[4]]; if (id) S.photoMsg[id] = i; }); }
+    return Object.keys(B.tags || {}).filter(function (id) { return B.tags[id].indexOf(p) >= 0 && S.photoMsg[id] != null; })
+      .map(function (id) { return { id: id, i: S.photoMsg[id], d: B.msgs[S.photoMsg[id]][0] }; })
+      .sort(function (a, b) { return a.d < b.d ? -1 : 1; });
+  }
+  function strip(list) { return '<div class="strip">' + list.map(function (x) { return '<button data-act="peek" data-v="' + x.i + '"><img data-mid="' + x.id + '" alt="תמונה מ-' + fmtD(x.d) + '"><span>' + x.d.slice(0, 4) + '</span></button>'; }).join('') + '</div>'; }
+  function hello(p) { // personal opening: a few of the player's photos, different ones every day
+    var list = photosOf(p); if (!list.length) return '';
+    var pick = shuffle(list, rng(today() + p)).slice(0, 6).sort(function (a, b) { return a.d < b.d ? -1 : 1; });
+    return '<div class="card hello"><h3>היי ' + esc(nm(p)) + '! 👋</h3>' + strip(pick) + '</div>';
+  }
+  function album(p) { var list = photosOf(p); return list.length ? '<div class="card"><h3>📷 לאורך השנים</h3>' + strip(list) + '<div class="mut small">לחיצה על תמונה פותחת את השיחה שלה בצ\'אט</div></div>' : ''; }
   function seen() { return load('seen', {}); }
   function markSeen(pid, qid) { var s = seen(); (s[pid] = s[pid] || {})[qid] = 1; save('seen', s); }
 
@@ -163,13 +178,13 @@
     // weighting: funny & personal first, by game mix for daily
     var scored = fresh.map(function (q) {
       var w = (q.w || 1) + (q.fun ? 2 : 0);
-      pids.forEach(function (p) { if (q.about && q.about.indexOf(p) >= 0) w += 2; });
+      pids.forEach(function (p) { if (q.about && q.about.indexOf(p) >= 0) w += 2; if (game !== 'weekly' && inPhoto(q, p)) w += 3; });
       return { q: q, k: r() * w };
     }).sort(function (a, b) { return b.k - a.k; }).map(function (x) { return x.q; });
     var out = [];
     if (game === 'daily' || game === 'weekly') {
       var used = {};
-      var order = kid ? ['kid', 'photo', 'tf', 'bday', 'kid', 'family', 'photo', 'kid', 'bday', 'photo', 'kid'] : ['who', 'photo', 'fun', 'tf', 'media', 'when', 'who', 'trip', 'count', 'bday', 'fun', 'family'];
+      var order = kid ? ['kid', 'photo', 'tag', 'tf', 'bday', 'kid', 'family', 'photo', 'kid', 'bday', 'photo', 'kid'] : ['who', 'photo', 'fun', 'tag', 'tf', 'media', 'when', 'who', 'trip', 'count', 'bday', 'fun', 'family'];
       order.forEach(function (g) {
         if (out.length >= n) return;
         for (var i = 0; i < scored.length; i++) { var q = scored[i]; if (!used[q.id] && q.g === g) { used[q.id] = 1; out.push(q); return; } }
@@ -180,7 +195,11 @@
         var sq = selfQuote(pids[0], r); if (sq) out[Math.min(2, out.length - 1)] = sq;
       }
     } else if (game === 'tf') out = pickTf(scored, n);
-    else out = scored.slice(0, n);
+    else {
+      var shown = {}; // the same photo can have several questions: one per round is enough
+      var once = scored.filter(function (q) { var m = q.img || q.vid; if (!m) return true; if (shown[m]) return false; shown[m] = 1; return true; });
+      out = (once.length < n ? scored : once).slice(0, n);
+    }
     return shuffle(out, r).map(function (q) { return prepare(q, pids, r); });
   }
   function pickTf(list, n) { // no picture twice in a round, and never all-true or all-nonsense
@@ -205,6 +224,7 @@
     q = JSON.parse(JSON.stringify(q));
     var who = pids.length === 1 ? pids[0] : null;
     if (q.selfq && who && q.about && q.about[0] === who) q.q = q.selfq;
+    if (q.g === 'photo' && q.lvl === 'a' && who && inPhoto(q, who)) q.q = 'באיזו שנה צולמת כאן?';
     if (q.kidq === 'born') {
       var p = player(who || pids[0]);
       var born = p && p.born;
@@ -396,7 +416,7 @@
     var pids = activePids();
     var kid = pids.every(isKid);
     var len = S.len || load('len', 5);
-    var h = top('home', meChip()) + '<h2>מה משחקים?</h2>' +
+    var h = top('home', meChip()) + (pids.length === 1 ? hello(pids[0]) : '') + '<h2>מה משחקים?</h2>' +
       '<div class="row" style="margin-bottom:10px"><span class="mut">כמה שאלות:</span>' + [3, 5, 10].map(function (n) { return '<button class="chip ' + (len === n ? 'on' : '') + '" data-act="len" data-v="' + n + '">' + n + '</button>'; }).join('') + '</div>';
     var sc = allScores().filter(function (s) { return s.m === month(); });
     GAMES.forEach(function (g) {
@@ -799,6 +819,7 @@
     S.screen = 'person';
     var x = B.people[p];
     var h = top('stats') + '<div class="hero" style="background:linear-gradient(135deg,' + col(p) + ',#ffb347)"><div class="big">💬</div><h1 style="font-size:28px">' + esc(x.name) + '</h1><p>' + esc(x.title) + '</p></div>';
+    h += album(p);
     h += '<div class="card"><h3>📈 במספרים</h3>' + fact('הודעות', num(x.n) + ' (מקום ' + x.rank + ' במשפחה)') + fact('תמונות / סרטונים', num(x.img) + ' / ' + num(x.vid)) + fact('ימים שכתב/ה בהם', num(x.activeDays)) + fact('השנה הכי פעילה', x.bestYear[0] + ' (' + num(x.bestYear[1]) + ' הודעות)') + fact('השעה האהובה', x.peakHour + ':00') + fact('מילים להודעה', x.avgWords) + fact('"חחח"', num(x.haha) + ' פעמים') + fact('"מזל טוב"', num(x.mazal) + ' פעמים') + fact('הודעות אהבה ❤️', num(x.love)) + fact('שאלות ששאל/ה', num(x.questions)) + fact('לילה (00-05) / בוקר מוקדם (05-07)', x.night + ' / ' + x.early) + '</div>';
     h += '<div class="card"><h3>🔗 קשרים</h3>' + fact('עונה הכי הרבה ל', x.replyTo.map(function (r) { return esc(r[0]) + ' (' + r[1] + ')'; }).join(', ')) + fact('הכי הרבה עונים לו/ה', x.repliedBy.map(function (r) { return esc(r[0]) + ' (' + r[1] + ')'; }).join(', ')) + (x.kids.length ? fact('הנכד/ה או הילד/ה שהכי מוזכר/ת', esc(x.kids[0][0]) + ' (' + x.kids[0][1] + ' פעמים)') : '') + '</div>';
     h += '<div class="card"><h3>🗣️ הסגנון</h3>' + fact('מילים שרק הוא/היא אומר/ת', esc(x.sig.join(' · '))) + fact('אימוג\'ים אהובים', x.emoji.join(' ')) + fact('סך אימוג\'ים', num(x.emojiN)) + '</div>';
@@ -813,6 +834,7 @@
     S.screen = 'kidp';
     var x = B.kids[k];
     var h = top('stats') + '<div class="hero" style="background:linear-gradient(135deg,' + col(k) + ',#ffb347)"><div class="big">🧸</div><h1 style="font-size:28px">' + esc(x.name) + '</h1><p>' + esc(x.nicks.join(' · ')) + '</p></div>';
+    h += album(k);
     h += '<div class="card">' + fact('הוזכר/ה בצ\'אט', x.mentions + ' פעמים') + fact('הכי הרבה מדברים עליו/ה', x.by.map(function (b) { return esc(b[0]) + ' (' + b[1] + ')'; }).join(', ')) + (B.bday[k] ? fact('יום הולדת', B.bday[k][1] + ' ב' + MONTHS[B.bday[k][0] - 1]) : '') + fact('כינויים בצ\'אט', esc(x.nicks.join(', '))) + '</div>';
     if (x.first) h += '<div class="card"><h3>👶 האזכור הראשון</h3><div class="quote">"' + esc(x.first.x) + '"</div><div class="mut small">' + fmtD(x.first.d) + '</div><button class="btn ghost" data-act="peek" data-v="' + x.first.i + '">להקשר 👀</button></div>';
     if (x.summary) h += '<div class="card"><h3>🎤 הסיכום המשעשע</h3><div>' + esc(x.summary) + '</div></div>';
