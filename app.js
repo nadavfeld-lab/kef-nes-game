@@ -729,9 +729,26 @@
     pids.forEach(function (p) { S.P.pts[p] = 0; });
     puzzle();
   }
+  function pzSwap(btn) { // another picture for the same player; asks for a second tap once pieces were placed
+    var P = S.P, p = P.pids[P.i]; if (!P || P.at !== 'pz') return;
+    if (P.api && !P.api.left()) return; // already finished, the result is on its way
+    if (P.api && P.api.placed() && !btn.classList.contains('on')) {
+      btn.classList.add('on'); btn.textContent = 'להחליף? הקישו שוב';
+      setTimeout(function () { if (btn.isConnected) { btn.classList.remove('on'); btn.textContent = '🔄 תמונה אחרת'; } }, 3000);
+      return;
+    }
+    var gone = P.gone = P.gone || {}, sn = seen()[p] || {};
+    P.deck.forEach(function (z) { gone[z.id] = 1; });
+    var free = B.puz.filter(function (z) { return !gone[z.id]; });
+    if (!free.length) { P.gone = {}; P.deck.forEach(function (z) { P.gone[z.id] = 1; }); free = B.puz.filter(function (z) { return !P.gone[z.id]; }); }
+    var fresh = free.filter(function (z) { return !sn['pz' + z.id]; }); if (fresh.length) free = fresh;
+    if (P.api) P.api.destroy();
+    P.deck[P.i] = free[Math.floor(Math.random() * free.length)];
+    puzzle();
+  }
   function pzHead() {
     var P = S.P, p = P.pids[P.i], kid = isKid(p), sz = pzSize(p);
-    return top('games', '<span class="mut">' + (sz[0] * sz[1]) + ' חלקים</span>') +
+    return top('games', '<span class="row"><span class="mut">' + (sz[0] * sz[1]) + ' חלקים</span><button class="chip" data-act="pzswap">🔄 תמונה אחרת</button></span>') +
       (P.pids.length > 1 ? '<div class="turn"><span class="dot" style="background:' + col(p) + '"></span>התור של ' + esc(nm(p)) + '</div>' : '') +
       '<div class="pz-bar"><button class="tool" data-act="pzhint" data-v="part">🔍 חלק מהתמונה' + (kid ? '' : ' <span dir="ltr">(-2)</span>') + '</button><button class="tool" data-act="pzhint" data-v="all">🖼️ כל התמונה' + (kid ? '' : ' <span dir="ltr">(-5)</span>') + '</button></div>';
   }
@@ -746,7 +763,7 @@
     mediaUrl(z.id).then(function (u) {
       return new Promise(function (ok, no) { var im = new Image(); im.onload = function () { ok(im); }; im.onerror = no; im.src = u; });
     }).then(function (im) {
-      if (!el.isConnected) return;
+      if (!el.isConnected || P.el !== el) return;
       P.t0 = Date.now();
       P.api = Puzzle(el, { img: im, cols: sz[0], rows: sz[1], fx: z.fx, fy: z.fy, peek: kid ? 5000 : 3000, tol: kid ? 0.85 : 0.6, seed: hash(z.id + p + today()),
         onMiss: function () { P.miss++; if (window.FX) FX.snd.tick(); },
@@ -980,6 +997,7 @@
   // ---------- events ----------
   function go(s) {
     S.more = 0;
+    if (s !== 'round') setTimeout(checkVersion, 0);
     if (s === 'round') return resumeRound();
     if (s === 'home') return home();
     if (s === 'players') return players();
@@ -1024,6 +1042,7 @@
     else if (a === 'tlspeak') { var c = S.T.deck[S.T.i]; speak((c.k === 'quote' ? c.x + '. ' : '') + 'איפה זה על ציר הזמן?'); }
     else if (a === 'tlnext') tlNext();
     else if (a === 'pzhint') pzHint(v);
+    else if (a === 'pzswap') pzSwap(el);
     else if (a === 'pznext') pzNext();
     else if (a === 'bm') { S.bm = v; board(); }
     else if (a === 'bg') { S.bg = v; board(); }
@@ -1034,6 +1053,35 @@
     else if (a === 'saveq') saveQ();
     else if (a === 'intro') intro();
     else if (a === 'mute') { FX.setMuted(!FX.muted()); home(); if (!FX.muted()) FX.snd.pop(); }
+  }
+
+  // ---------- new versions: an open page moves to the newest one by itself, never in the middle of a round ----------
+  var VER = (function () { var s = document.querySelector('script[src*="app.js?v="]'); return s ? +s.src.split('v=')[1] : 0; })(), verNew = 0, verAt = 0;
+  function applyVersion() {
+    if (verNew <= VER || S.live || document.querySelector('.intro,.splash') || ['home', 'games', 'players', 'board', 'stats'].indexOf(S.screen) < 0) return;
+    try {
+      if (+sessionStorage.getItem('kn_ver') >= verNew) return; // already tried once, don't loop
+      sessionStorage.setItem('kn_ver', verNew);
+      sessionStorage.setItem('kn_back', JSON.stringify({ s: S.screen, shared: S.shared || null }));
+    } catch (e) { return; }
+    location.reload();
+  }
+  function checkVersion() {
+    if (!VER || document.hidden) return;
+    if (Date.now() - verAt < 60000) return applyVersion();
+    verAt = Date.now();
+    fetch('index.html?t=' + verAt, { cache: 'no-store' }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (t) {
+      var m = /app\.js\?v=(\d+)/.exec(t); if (m) verNew = +m[1]; applyVersion();
+    }).catch(function () { });
+  }
+  document.addEventListener('visibilitychange', checkVersion);
+  window.addEventListener('focus', checkVersion);
+  setInterval(checkVersion, 5 * 60000);
+  function afterUpdate() { // back to the screen (and shared players) from before the reload
+    try {
+      var b = JSON.parse(sessionStorage.getItem('kn_back')); sessionStorage.removeItem('kn_back');
+      if (b) { S.shared = b.shared; if (b.s !== 'home') go(b.s); }
+    } catch (e) { }
   }
 
   // ---------- boot ----------
@@ -1048,7 +1096,7 @@
     }).then(decrypt).then(gunzip).then(function (buf) {
       B = JSON.parse(new TextDecoder().decode(buf));
       B.fileIds = B.fileIds || {};
-      home(); maybeIntro();
+      home(); maybeIntro(); afterUpdate(); checkVersion();
       syncRemote().then(function () { if (S.screen === 'home' || S.screen === 'board') go(S.screen); });
     }).catch(function (e) { console.error(e); save('key', null); noKey('הקישור לא תקין או שהתוכן לא נטען. נסו לפתוח שוב את הקישור המקורי.'); });
   }

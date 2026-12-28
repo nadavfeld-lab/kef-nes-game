@@ -161,6 +161,8 @@
         if (drag) { var p = drag.p; drag = null; p.el.classList.remove('up', 'mv', 'loose'); p.loose = null; toSlot(p); }
         layout();
       },
+      left: function () { return left; },
+      placed: function () { return n - left; },
       destroy: function () { dead = true; window.removeEventListener('resize', resize); }
     };
     layout();
