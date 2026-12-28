@@ -148,13 +148,14 @@
   }
   // ---------- tagged photos (B.tags = {media id: [people in it]}) ----------
   function inPhoto(q, p) { var t = B.tags && q.img && B.tags[q.img]; return !!t && t.indexOf(p) >= 0; }
+  function undated(id) { return (B.undated || []).indexOf(id) >= 0; } // an older photo that was shared again later
   function photosOf(p) { // oldest first
     if (!S.photoMsg) { S.photoMsg = {}; B.msgs.forEach(function (m, i) { var id = m[4] && B.fileIds[m[4]]; if (id) S.photoMsg[id] = i; }); }
     return Object.keys(B.tags || {}).filter(function (id) { return B.tags[id].indexOf(p) >= 0 && S.photoMsg[id] != null; })
       .map(function (id) { return { id: id, i: S.photoMsg[id], d: B.msgs[S.photoMsg[id]][0] }; })
       .sort(function (a, b) { return a.d < b.d ? -1 : 1; });
   }
-  function strip(list) { return '<div class="strip">' + list.map(function (x) { return '<button data-act="peek" data-v="' + x.i + '"><img data-mid="' + x.id + '" alt="תמונה מ-' + fmtD(x.d) + '"><span>' + x.d.slice(0, 4) + '</span></button>'; }).join('') + '</div>'; }
+  function strip(list) { return '<div class="strip">' + list.map(function (x) { return '<button data-act="peek" data-v="' + x.i + '"><img data-mid="' + x.id + '" alt=""><span>' + (undated(x.id) ? 'נוסטלגיה' : x.d.slice(0, 4)) + '</span></button>'; }).join('') + '</div>'; }
   function hello(p) { // personal opening: a few of the player's photos, different ones every day
     var list = photosOf(p); if (!list.length) return '';
     var pick = shuffle(list, rng(today() + p)).slice(0, 6).sort(function (a, b) { return a.d < b.d ? -1 : 1; });
@@ -224,7 +225,7 @@
     q = JSON.parse(JSON.stringify(q));
     var who = pids.length === 1 ? pids[0] : null;
     if (q.selfq && who && q.about && q.about[0] === who) q.q = q.selfq;
-    if (q.g === 'photo' && q.lvl === 'a' && who && inPhoto(q, who)) q.q = 'באיזו שנה צולמת כאן?';
+    if (q.g === 'photo' && q.lvl === 'a' && who && inPhoto(q, who) && !undated(q.img)) q.q = 'באיזו שנה צולמת כאן?';
     if (q.kidq === 'born') {
       var p = player(who || pids[0]);
       var born = p && p.born;
