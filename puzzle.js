@@ -77,7 +77,7 @@
         if (p.done) { var hh = home(p); put(p, hh[0], hh[1], 1); } else if (p.loose) put(p, G.bx + p.loose[0] * G.bw, G.by + p.loose[1] * G.bh, 1); else toSlot(p);
       });
     }
-    function showGhost() { ghost.style.opacity = peek ? 1 : ghostOn ? 0.34 : 0.14; }
+    function showGhost() { ghost.style.opacity = peek ? 1 : ghostOn ? 0.34 : 0; }
 
     function local(e) { var b = el.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; }
     function inBoard(x, y) { return x > G.bx - 6 && x < G.bx + G.bw + 6 && y > G.by - 6 && y < G.by + G.bh + 6; }

@@ -710,7 +710,7 @@
     P.miss = 0; P.hint = false; P.t0 = 0; P.more = 0; P.api = null;
     render(top('games', '<span class="mut">' + (sz[0] * sz[1]) + ' חלקים</span>') +
       (P.pids.length > 1 ? '<div class="turn"><span class="dot" style="background:' + col(p) + '"></span>התור של ' + esc(nm(p)) + '</div>' : '') +
-      '<div class="pz-bar"><span class="mut small">' + (kid ? 'גררו כל חלק למקום שלו 👆' : 'גוררים, או מקישים על חלק ואז על המקום') + '</span><button class="tool" id="pzhint" data-act="pzhint">' + (kid ? '💡 איפה זה?' : '💡 תמונה ברורה (חצי נקודות)') + '</button></div>' +
+      '<div class="pz-bar"><span class="mut small">' + (kid ? 'גררו כל חלק למקום שלו 👆' : 'התמונה נעלמת אחרי 3 שניות. זכרו אותה והרכיבו!') + '</span><button class="tool" id="pzhint" data-act="pzhint">' + (kid ? '💡 איפה זה?' : '💡 התמונה (חצי נקודות)') + '</button></div>' +
       '<div class="pz" id="pz"><div class="center" style="min-height:260px"><div class="spinner"></div></div></div>');
     var el = document.getElementById('pz');
     el.style.height = Math.max(380, window.innerHeight - el.getBoundingClientRect().top - 32) + 'px';
