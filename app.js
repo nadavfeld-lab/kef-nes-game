@@ -539,6 +539,7 @@
     var h = top('games') + '<div class="res"><div class="em">🏁</div><h2>סוף הסבב!</h2><div class="mut">' + esc(gameById(R.g).t) + '</div></div>';
     h += '<div class="card">' + R.pids.map(function (p) { var rk = rankIn(sc, p); return '<div class="lb"><span class="dot" style="background:' + col(p) + '"></span><span class="nm">' + esc(nm(p)) + '</span><span class="pt">' + R.pts[p] + ' / ' + per + '</span></div>' + (rk ? '<div class="mut small" style="padding:0 4px 6px">מקום ' + rk + ' החודש במשחק הזה</div>' : ''); }).join('') + '</div>';
     if (R.pids.length > 1) { var best = R.pids.slice().sort(function (a, b) { return R.pts[b] - R.pts[a]; })[0]; h += '<div class="trophy">👑 המנצח/ת בסבב: <b>' + esc(nm(best)) + '</b></div>'; }
+    h += shareRound(R, per, sc);
     h += '<button class="btn" data-act="play" data-v="' + R.g + '">עוד סבב</button><button class="btn sec" data-go="games">משחק אחר</button><button class="btn sec" data-go="board">לוח התוצאות</button>';
     render(h);
   }
@@ -758,7 +759,41 @@
     finish();
   }
 
+  // ---------- share to WhatsApp ----------
+  // Opens WhatsApp with the text ready; the sender picks the group there (WhatsApp has no link that pre-fills text for a group).
+  // The text must never include the game's link: its #k= part is the decryption key.
+  function waBtn(lines) {
+    var text = ['*כיף נס - המשחק!* 🎮'].concat(lines).join('\n');
+    return '<a class="btn wa" href="https://wa.me/?text=' + encodeURIComponent(text) + '" target="_blank" rel="noopener noreferrer">שיתוף בוואטסאפ</a>' +
+      '<div class="mut small wa-tip">בוואטסאפ בוחרים את הקבוצה "כיף נס" ושולחים</div>';
+  }
+  function shareRound(R, per, sc) {
+    var g = gameById(R.g), many = R.pids.length > 1;
+    var ps = R.pids.slice().sort(function (a, b) { return R.pts[b] - R.pts[a]; });
+    return waBtn([g.ic + ' ' + g.t, ''].concat(ps.map(function (p) {
+      var rk = rankIn(sc, p);
+      return nm(p) + ': ' + R.pts[p] + ' מתוך ' + per + ' נקודות' + (rk ? (many ? ' (מקום ' + rk + ' החודש)' : '\n🏅 מקום ' + rk + ' החודש במשחק הזה') : '');
+    }), ['', 'מי עוקף? 😏']));
+  }
+  function shareBoard(m, gsel, sc) {
+    if (!sc.length) return '';
+    var g = gsel === 'all' ? null : gameById(gsel);
+    var lines = ['🏆 לוח התוצאות, ' + MONTHS[+m.slice(5) - 1] + ' ' + m.slice(0, 4)];
+    if (g) lines.push(g.ic + ' ' + g.t);
+    [['מבוגרים', false], ['ילדים', true]].forEach(function (x) {
+      var rows = totals(sc.filter(function (s) { return isKid(s.p) === x[1]; }));
+      if (rows.length) lines.push('', '*' + x[0] + '*');
+      rows.forEach(function (o, i) { lines.push((MEDALS[i] || (i + 1) + '.') + ' ' + nm(o.p) + ': ' + num(o.pts) + ' נקודות'); });
+    });
+    return waBtn(lines);
+  }
+
   // ---------- leaderboard ----------
+  var MEDALS = ['🥇', '🥈', '🥉'];
+  function totals(sc) { // [{p, pts, n}], best first
+    var t = {}; sc.forEach(function (s) { var o = t[s.p] = t[s.p] || { p: s.p, pts: 0, n: 0 }; o.pts += +s.pts; o.n++; });
+    return Object.keys(t).map(function (p) { return t[p]; }).sort(function (a, b) { return b.pts - a.pts; });
+  }
   function board() {
     S.screen = 'board';
     var all = allScores(); var m = S.bm || month();
@@ -769,7 +804,7 @@
     var h = top('home') + '<h2>🏆 לוח התוצאות</h2>';
     h += '<div class="row" style="margin-bottom:8px">' + ms.slice(0, 6).map(function (x) { return '<button class="chip ' + (x === m ? 'on' : '') + '" data-act="bm" data-v="' + x + '">' + MONTHS[+x.slice(5) - 1] + ' ' + x.slice(2, 4) + '</button>'; }).join('') + '</div>';
     h += '<div class="row" style="margin-bottom:10px"><button class="chip ' + (gsel === 'all' ? 'on' : '') + '" data-act="bg" data-v="all">הכל</button>' + GAMES.map(function (g) { return '<button class="chip ' + (gsel === g.id ? 'on' : '') + '" data-act="bg" data-v="' + g.id + '">' + g.ic + ' ' + g.t + '</button>'; }).join('') + '</div>';
-    h += lbCard('מבוגרים', sc.filter(function (s) { return !isKid(s.p); })) + lbCard('ילדים', sc.filter(function (s) { return isKid(s.p); }));
+    h += lbCard('מבוגרים', sc.filter(function (s) { return !isKid(s.p); })) + lbCard('ילדים', sc.filter(function (s) { return isKid(s.p); })) + shareBoard(m, gsel, sc);
     // cumulative history
     var tot = {}; all.forEach(function (s) { tot[s.p] = (tot[s.p] || 0) + (+s.pts); });
     var winners = ms.filter(function (x) { return x < month(); }).map(function (x) { var t = {}; all.forEach(function (s) { if (s.m === x && !isKid(s.p)) t[s.p] = (t[s.p] || 0) + (+s.pts); }); var w = Object.keys(t).sort(function (a, b) { return t[b] - t[a]; })[0]; return w ? MONTHS[+x.slice(5) - 1] + ': ' + nm(w) : null; }).filter(Boolean);
@@ -780,10 +815,8 @@
     render(h);
   }
   function lbCard(title, sc) {
-    var t = {}, n = {}; sc.forEach(function (s) { t[s.p] = (t[s.p] || 0) + (+s.pts); n[s.p] = (n[s.p] || 0) + 1; });
-    var arr = Object.keys(t).sort(function (a, b) { return t[b] - t[a]; });
-    var medal = ['🥇', '🥈', '🥉'];
-    return '<div class="card"><h3>' + title + '</h3>' + (arr.length ? arr.map(function (p, i) { return '<div class="lb"><span class="pos">' + (medal[i] || (i + 1)) + '</span><span class="dot" style="background:' + col(p) + '"></span><span class="nm">' + esc(nm(p)) + '</span><span class="mut small">' + n[p] + ' סבבים</span><span class="pt">' + num(t[p]) + '</span></div>'; }).join('') : '<div class="mut">עוד אין תוצאות החודש</div>') + '</div>';
+    var arr = totals(sc);
+    return '<div class="card"><h3>' + title + '</h3>' + (arr.length ? arr.map(function (o, i) { return '<div class="lb"><span class="pos">' + (MEDALS[i] || (i + 1)) + '</span><span class="dot" style="background:' + col(o.p) + '"></span><span class="nm">' + esc(nm(o.p)) + '</span><span class="mut small">' + o.n + ' סבבים</span><span class="pt">' + num(o.pts) + '</span></div>'; }).join('') : '<div class="mut">עוד אין תוצאות החודש</div>') + '</div>';
   }
 
   // ---------- stats ----------
