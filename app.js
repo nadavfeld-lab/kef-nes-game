@@ -709,7 +709,7 @@
     P.miss = 0; P.hint = false; P.t0 = 0; P.more = 0; P.api = null;
     render(top('games', '<span class="mut">' + (sz[0] * sz[1]) + ' חלקים</span>') +
       (P.pids.length > 1 ? '<div class="turn"><span class="dot" style="background:' + col(p) + '"></span>התור של ' + esc(nm(p)) + '</div>' : '') +
-      '<div class="pz-bar"><span class="mut small">' + (kid ? 'גררו כל חלק למקום שלו 👆' : 'מציצים 3 שניות ומרכיבים. פחות טעויות, יותר נקודות') + '</span><button class="tool" id="pzhint" data-act="pzhint">' + (kid ? '💡 איפה זה?' : '💡 התמונה (חצי נקודות)') + '</button></div>' +
+      '<div class="pz-bar"><span class="mut small">' + (kid ? 'גררו כל חלק למקום שלו 👆' : 'גוררים, או מקישים על חלק ואז על המקום') + '</span><button class="tool" id="pzhint" data-act="pzhint">' + (kid ? '💡 איפה זה?' : '💡 תמונה ברורה (חצי נקודות)') + '</button></div>' +
       '<div class="pz" id="pz"><div class="center" style="min-height:260px"><div class="spinner"></div></div></div>');
     var el = document.getElementById('pz');
     el.style.height = Math.max(380, window.innerHeight - el.getBoundingClientRect().top - 32) + 'px';
@@ -718,8 +718,8 @@
     }).then(function (im) {
       if (!el.isConnected) return;
       P.t0 = Date.now();
-      P.api = Puzzle(el, { img: im, cols: sz[0], rows: sz[1], fx: z.fx, fy: z.fy, ghost: kid, peek: kid ? 0 : 3000, tol: kid ? 0.75 : 0.5, seed: hash(z.id + p + today()),
-        onMiss: function () { P.miss++; if (window.FX) { FX.snd.whoosh(); FX.buzz(25); } },
+      P.api = Puzzle(el, { img: im, cols: sz[0], rows: sz[1], fx: z.fx, fy: z.fy, ghost: kid, peek: kid ? 0 : 3000, tol: kid ? 0.85 : 0.6, seed: hash(z.id + p + today()),
+        onMiss: function () { P.miss++; if (window.FX) FX.snd.tick(); },
         onDone: function () { if (S.P === P) pzDone(); } });
       if (kid) speak('בואו נרכיב פאזל!');
     }).catch(function () { if (el.isConnected) { toast('התמונה לא נטענה, נסו שוב'); games(); } });
@@ -733,8 +733,8 @@
   function pzDone() {
     var P = S.P, p = P.pids[P.i], z = P.deck[P.i], kid = isKid(p);
     P.sec = Math.max(1, Math.round((Date.now() - P.t0) / 1000));
-    // kids always get full points; adults lose a point for every 2 mistakes after the first 3
-    var pts = kid ? PZ_POINTS : Math.max(PZ_POINTS / 2, PZ_POINTS - Math.ceil(Math.max(0, P.miss - 3) / 2));
+    // kids always get full points; adults lose a point for every 3 misplaced drops after the first 10
+    var pts = kid ? PZ_POINTS : Math.max(PZ_POINTS / 2, PZ_POINTS - Math.ceil(Math.max(0, P.miss - 10) / 3));
     if (P.hint) pts = Math.floor(pts / 2);
     P.last = pts; P.pts[p] += pts; P.max += PZ_POINTS;
     markSeen(p, 'pz' + z.id);

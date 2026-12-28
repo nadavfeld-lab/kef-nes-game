@@ -8,7 +8,7 @@
     var img = o.img, r = rnd(o.seed || 1), dpr = Math.min(2, window.devicePixelRatio || 1);
     var asp = Math.max(0.75, Math.min(1.34, img.naturalWidth / img.naturalHeight));
     var cols = asp > 1 ? o.rows : o.cols, rows = asp > 1 ? o.cols : o.rows, n = cols * rows;
-    var ghostOn = !!o.ghost, peek = !!o.peek, drag = null, left = n, dead = false, G = {}, lastW = 0;
+    var ghostOn = !!o.ghost, peek = !!o.peek, drag = null, sel = null, left = n, dead = false, G = {}, lastW = 0;
     var i, x, y;
     // tab direction of every inner edge: +1 = bulges right/down
     var V = [], H = [];
@@ -74,39 +74,59 @@
         path(q, p); q.save(); q.clip(); drawImg(q, G.m - p.c * G.pw, G.m - p.r * G.ph);
         path(q, p); q.lineWidth = 2.4; q.strokeStyle = 'rgba(255,255,255,.5)'; q.stroke(); q.restore();
         path(q, p); q.lineWidth = 0.9; q.strokeStyle = 'rgba(40,20,10,.55)'; q.stroke();
-        if (p.done) { var hh = home(p); put(p, hh[0], hh[1], 1); } else toSlot(p);
+        if (p.done) { var hh = home(p); put(p, hh[0], hh[1], 1); } else if (p.loose) put(p, G.bx + p.loose[0] * G.bw, G.by + p.loose[1] * G.bh, 1); else toSlot(p);
       });
     }
-    function showGhost() { ghost.style.opacity = peek ? 1 : ghostOn ? 0.3 : 0; }
+    function showGhost() { ghost.style.opacity = peek ? 1 : ghostOn ? 0.34 : 0.14; }
 
     function local(e) { var b = el.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; }
+    function inBoard(x, y) { return x > G.bx - 6 && x < G.bx + G.bw + 6 && y > G.by - 6 && y < G.by + G.bh + 6; }
+    function select(p) { if (sel) sel.el.classList.remove('sel'); sel = p; if (p) p.el.classList.add('sel'); }
     function down(e) {
       if (drag || dead || !left) return;
       var q = local(e), best = null, bd = 1e9;
-      P.forEach(function (p) { if (p.done) return; var d = Math.hypot(p.x - q[0], p.y - q[1]); if (d < bd) { bd = d; best = p; } });
-      if (!best || bd > Math.max(34, Math.max(G.pw, G.ph) * G.ts * 0.85)) return;
+      if (sel && inBoard(q[0], q[1])) { // tap a piece, then tap its place
+        var s = sel; e.preventDefault(); select(null); s.x = q[0]; s.y = q[1]; drop(s); return;
+      }
+      P.forEach(function (p) {
+        if (p.done) return;
+        var d = Math.hypot(p.x - q[0], p.y - q[1]);
+        if (d < bd && d < Math.max(34, Math.max(G.pw, G.ph) * (p.loose ? 1 : G.ts) * 0.85)) { bd = d; best = p; }
+      });
+      if (!best) return select(null);
       e.preventDefault();
-      // on touch the piece floats above the finger, so it stays visible
-      drag = { p: best, id: e.pointerId, lift: e.pointerType === 'touch' ? Math.min(60, G.ph * 0.55) : 0 };
+      // the piece keeps its distance from the pointer; on touch it also floats a little above the finger
+      drag = { p: best, id: e.pointerId, x0: q[0], y0: q[1], ox: best.x - q[0], oy: best.y - q[1] - (e.pointerType === 'touch' ? Math.min(30, G.ph * 0.35) : 0), moved: false };
       try { el.setPointerCapture(e.pointerId); } catch (x) { }
       best.el.classList.remove('hint'); best.el.classList.add('up');
-      put(best, q[0], q[1] - drag.lift, 1.06);
       if (window.FX) FX.snd.tick();
     }
-    function move(e) { if (!drag || e.pointerId !== drag.id) return; var q = local(e); drag.p.el.classList.add('mv'); put(drag.p, Math.max(0, Math.min(G.W, q[0])), Math.max(0, Math.min(G.H, q[1] - drag.lift)), 1.06); }
+    function move(e) {
+      if (!drag || e.pointerId !== drag.id) return;
+      var q = local(e);
+      if (!drag.moved) { if (Math.hypot(q[0] - drag.x0, q[1] - drag.y0) < 6) return; drag.moved = true; select(null); }
+      drag.p.el.classList.add('mv');
+      put(drag.p, Math.max(0, Math.min(G.W, q[0] + drag.ox)), Math.max(0, Math.min(G.H, q[1] + drag.oy)), 1.06);
+    }
     function up(e) {
       if (!drag || e.pointerId !== drag.id) return;
-      var p = drag.p, h = home(p), d = Math.hypot(p.x - h[0], p.y - h[1]); drag = null;
+      var p = drag.p, moved = drag.moved; drag = null;
       p.el.classList.remove('up', 'mv');
-      if (e.type !== 'pointercancel' && d < o.tol * Math.min(G.pw, G.ph)) {
-        p.done = true; left--; put(p, h[0], h[1], 1); p.el.classList.add('in'); cell.classList.remove('on');
+      if (!moved) return select(sel === p || e.type === 'pointercancel' ? null : p);
+      drop(p);
+    }
+    // near its place: locks. Elsewhere on the board: stays where it was put and can be moved again. Off the board: back to the tray.
+    function drop(p) {
+      var h = home(p), d = Math.hypot(p.x - h[0], p.y - h[1]);
+      if (d < o.tol * Math.min(G.pw, G.ph)) {
+        p.done = true; p.loose = null; left--; put(p, h[0], h[1], 1); p.el.classList.remove('loose'); p.el.classList.add('in'); cell.classList.remove('on');
         if (window.FX) { FX.snd.pop(); FX.buzz(15); }
         if (!left) finish();
         return;
       }
-      var over = p.x > G.bx && p.x < G.bx + G.bw && p.y > G.by && p.y < G.by + G.bh;
-      toSlot(p);
-      if (e.type !== 'pointercancel' && over && o.onMiss) o.onMiss();
+      if (!inBoard(p.x, p.y)) { p.loose = null; p.el.classList.remove('loose'); toSlot(p); return; }
+      p.loose = [(p.x - G.bx) / G.bw, (p.y - G.by) / G.bh]; p.el.classList.add('loose'); put(p, p.x, p.y, 1);
+      if (o.onMiss) o.onMiss();
     }
     function finish() {
       setTimeout(function () {
@@ -118,6 +138,7 @@
     }
     function resize() { if (!el.isConnected) return api.destroy(); if (Math.abs(el.clientWidth - lastW) > 2 && !drag) layout(); }
     el.addEventListener('pointerdown', down); el.addEventListener('pointermove', move);
+    el.addEventListener('touchstart', function (e) { if (!dead && e.cancelable) e.preventDefault(); }, { passive: false }); // no scroll or zoom may steal the drag
     el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
     window.addEventListener('resize', resize);
     var api = {
