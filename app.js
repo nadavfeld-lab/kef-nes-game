@@ -116,12 +116,14 @@
   function current() { return load('me', null); }
 
   // ---------- games ----------
+  // added: the day the game went live. It carries a "חדש" label for NEW_DAYS days; set it on every new game.
+  var NEW_DAYS = 14;
   var GAMES = [
     { id: 'daily', ic: '☀️', t: 'השאלות של היום', d: 'סבב חדש כל יום, מכל הסוגים', kid: true },
     { id: 'timeline', ic: '🕰️', t: 'ציר הזמן', d: 'ממקמים תמונות והודעות על ציר הזמן', kid: true },
     { id: 'who', ic: '💬', t: 'מי כתב את זה?', d: 'ציטוטים אמיתיים מהצ\'אט' },
-    { id: 'tf', ic: '🤪', t: 'אמת או שטות', d: 'זה באמת קרה, או שהמשחק המציא?', kid: true },
-    { id: 'puzzle', ic: '🧩', t: 'פאזל', d: 'מרכיבים תמונה מהקבוצה. מספר החלקים לפי הגיל', kid: true },
+    { id: 'tf', ic: '🤪', t: 'אמת או שטות', d: 'זה באמת קרה, או שהמשחק המציא?', kid: true, added: '2026-12-28' },
+    { id: 'puzzle', ic: '🧩', t: 'פאזל', d: 'מרכיבים תמונה מהקבוצה. מספר החלקים לפי הגיל', kid: true, added: '2026-12-28' },
     { id: 'pics', ic: '📸', t: 'תמונות וסרטונים', d: 'מי בתמונה, מי שלח ומתי זה צולם', kid: true },
     { id: 'fun', ic: '😂', t: 'מצחיקים, טיולים וסלטים', d: 'הרגעים הכי משעשעים של המשפחה' },
     { id: 'bday', ic: '🎂', t: 'ימי הולדת', d: 'של מי, ומתי חוגגים', kid: true },
@@ -129,6 +131,7 @@
     { id: 'family', ic: '✍️', t: 'השאלות של המשפחה', d: 'שאלות שבני המשפחה הוסיפו', kid: true },
     { id: 'weekly', ic: '🏆', t: 'האתגר השבועי', d: 'אותן שאלות לכולם. המנצח מוכרז בארוחת שישי', kid: true }
   ];
+  function isNew(g) { if (!g.added) return false; var days = (Date.now() - new Date(g.added + 'T00:00:00')) / 864e5; return days >= 0 && days < NEW_DAYS; }
   function gameById(id) { for (var i = 0; i < GAMES.length; i++) if (GAMES[i].id === id) return GAMES[i]; }
 
   function poolFor(game, kid) {
@@ -437,7 +440,7 @@
       if (g.id === 'family' && !poolFor('family', kid).length) return;
       var rk = rankIn(sc.filter(function (s) { return s.g === g.id; }), pids[0]);
       var playedToday = load('played', {})[today() + g.id + pids.join(',')];
-      h += '<button class="game" data-act="play" data-v="' + g.id + '"><span class="ic">' + g.ic + '</span><span><b>' + g.t + (playedToday ? ' ✔️' : '') + '</b><span>' + g.d + '</span></span>' + (rk ? '<span class="rk">מקום<br><b style="font-size:18px;color:var(--ink)">' + rk + '</b></span>' : '') + '</button>';
+      h += '<button class="game" data-act="play" data-v="' + g.id + '"><span class="ic">' + g.ic + '</span><span><b>' + g.t + (isNew(g) ? ' <em class="new-tag">חדש</em>' : '') + (playedToday ? ' ✔️' : '') + '</b><span>' + g.d + '</span></span>' + (rk ? '<span class="rk">מקום<br><b style="font-size:18px;color:var(--ink)">' + rk + '</b></span>' : '') + '</button>';
     });
     render(h);
   }
