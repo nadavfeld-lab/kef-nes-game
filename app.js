@@ -120,6 +120,7 @@
   var NEW_DAYS = 14;
   var GAMES = [
     { id: 'daily', ic: '☀️', t: 'השאלות של היום', d: 'סבב חדש כל יום, מכל הסוגים', kid: true },
+    { id: 'escape', ic: '🗝️', t: 'חדר בריחה', d: 'שלושה חדרים, חמש חידות בכל אחד ודלת אחת לפתוח', kid: true, added: '2026-12-29' },
     { id: 'timeline', ic: '🕰️', t: 'ציר הזמן', d: 'ממקמים תמונות והודעות על ציר הזמן', kid: true },
     { id: 'who', ic: '💬', t: 'מי כתב את זה?', d: 'ציטוטים אמיתיים מהצ\'אט' },
     { id: 'tf', ic: '🤪', t: 'אמת או שטות', d: 'זה באמת קרה, או שהמשחק המציא?', kid: true, added: '2026-12-28' },
@@ -263,6 +264,7 @@
   var TAB_OF = { home: 'home', games: 'games', board: 'board', stats: 'stats', person: 'stats', kidp: 'stats', add: 'add' }; // other screens keep the tab they were opened from
   var $nav = null;
   function renderNav() {
+    if (S.E && S.screen !== 'esc') S.E.hide();
     if (!$nav) { $nav = document.createElement('nav'); $nav.className = 'nav'; $nav.setAttribute('aria-label', 'תפריט ראשי'); document.body.appendChild($nav); }
     var inGame = !!GAME[S.screen], L = inGame ? null : S.live;
     S.tab = inGame ? 'games' : TAB_OF[S.screen] || S.tab || 'home';
@@ -453,6 +455,7 @@
 
   // ---------- quiz ----------
   function startGame(gid) {
+    if (gid === 'escape') return startEscape();
     roundSplash(gid, function () { startGame2(gid); });
   }
   function roundSplash(gid, cb) {
@@ -543,6 +546,7 @@
   function resumeRound() { // back to the round exactly where it was left
     var L = S.live; if (!L) return go('games');
     if (L.g === 'timeline') return S.T.at === 'tlr' ? tlReveal(true) : timeline();
+    if (L.g === 'escape') { S.screen = 'esc'; render(''); return S.E.show(); }
     if (L.g === 'puzzle') return S.P.at === 'pzr' ? pzReveal() : resumePuzzle();
     return S.R.ans == null ? question() : reveal(true);
   }
@@ -561,10 +565,35 @@
     var sc = allScores().filter(function (s) { return s.m === month() && s.g === R.g; });
     var h = top('games') + '<div class="res"><div class="em">🏁</div><h2>סוף הסבב!</h2><div class="mut">' + esc(gameById(R.g).t) + '</div></div>';
     h += '<div class="card">' + R.pids.map(function (p) { var rk = rankIn(sc, p); return '<div class="lb"><span class="dot" style="background:' + col(p) + '"></span><span class="nm">' + esc(nm(p)) + '</span><span class="pt">' + R.pts[p] + ' / ' + per + '</span></div>' + (rk ? '<div class="mut small" style="padding:0 4px 6px">מקום ' + rk + ' החודש במשחק הזה</div>' : ''); }).join('') + '</div>';
-    if (R.pids.length > 1) { var best = R.pids.slice().sort(function (a, b) { return R.pts[b] - R.pts[a]; })[0]; h += '<div class="trophy">👑 המנצח/ת בסבב: <b>' + esc(nm(best)) + '</b></div>'; }
+    if (R.coop && R.pids.length > 1) h += '<div class="trophy">🗝️ ברחתם יחד!</div>';
+    else if (R.pids.length > 1) { var best = R.pids.slice().sort(function (a, b) { return R.pts[b] - R.pts[a]; })[0]; h += '<div class="trophy">👑 המנצח/ת בסבב: <b>' + esc(nm(best)) + '</b></div>'; }
     h += shareRound(R, per, sc);
     h += '<button class="btn" data-act="play" data-v="' + R.g + '">עוד סבב</button><button class="btn sec" data-go="games">משחק אחר</button><button class="btn sec" data-go="board">לוח התוצאות</button>';
     render(h);
+  }
+
+  // ---------- escape rooms (esc/, loaded only when opened; the 3D view lives in its own layer above the page) ----------
+  function startEscape() {
+    var pids = activePids().slice();
+    if (S.E && !S.E.dead && S.live && S.live.g === 'escape' && S.E.pids.join() === pids.join()) { return resumeRound(); }
+    if (S.E) { S.E.destroy(); S.E = null; }
+    if (!B.esc) { toast('חדרי הבריחה לא נטענו, נסו לרענן'); return; }
+    S.live = null; S.screen = 'esc';
+    render('<div class="center"><div style="font-size:64px">🗝️</div><div class="spinner"></div><p class="mut">מכינים את החדר</p></div>');
+    if (window.FX) FX.unlock();
+    var css = document.getElementById('esc-css') ? Promise.resolve() : new Promise(function (ok, no) { var l = document.createElement('link'); l.id = 'esc-css'; l.rel = 'stylesheet'; l.href = 'esc/escape.css?v=' + VER; l.onload = ok; l.onerror = function () { l.remove(); no(new Error('css')); }; document.head.appendChild(l); });
+    var ask = S.escAsk = {};
+    Promise.all([import('./esc/escape.js?v=' + VER), css]).then(function (a) {
+      if (S.escAsk !== ask || S.screen !== 'esc') return;
+      $app.innerHTML = '';
+      S.E = a[0].open({
+        B: B, pids: pids, isKid: isKid, player: player, load: load, save: save, esc: esc, nm: nm, col: col, shuffle: shuffle, rng: rng, mediaUrl: mediaUrl, fillMedia: fillMedia, chatCtx: chatCtx, FX: FX, tone: FX.tone,
+        puz: B.puz || [], adults: B.players.filter(function (p) { return !p.kid; }).map(function (p) { return p.id; }), year: function (i) { return B.msgs[i] ? B.msgs[i][0].slice(0, 4) : ''; },
+        speak: function (t) { speak(t.replace(/["“”]/g, '')); }, hush: function () { if (window.speechSynthesis) try { speechSynthesis.cancel(); } catch (x) {} },
+        live: function (on) { S.live = on ? { g: 'escape', pids: pids } : null; },
+        finish: function (pts) { S.E = null; S.R = { g: 'escape', pids: pids, pts: {}, max: 50 * pids.length, coop: true }; pids.forEach(function (p) { S.R.pts[p] = pts; }); finish(); }
+      });
+    }).catch(function (e) { console.error(e); if (S.escAsk !== ask || S.screen !== 'esc') return; toast('הטלפון לא הצליח לפתוח את החדר, נסו לרענן'); goBack('games'); });
   }
 
   // ---------- timeline game ----------
@@ -968,7 +997,7 @@
   // ---------- navigation history (phone back button = one screen back, scroll position kept) ----------
   if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
   try { history.replaceState({ kn: 0 }, ''); } catch (x) {}
-  var NAV = [], GAME = { splash: 1, q: 1, reveal: 1, score: 1, tl: 1, tlr: 1, pz: 1, pzr: 1 };
+  var NAV = [], GAME = { splash: 1, q: 1, reveal: 1, score: 1, tl: 1, tlr: 1, pz: 1, pzr: 1, esc: 1 };
   function navKey() { var s = S.screen; if (GAME[s]) return 'game'; if (s === 'person') return 'person:' + S.personId; if (s === 'kidp') return 'kidp:' + S.kidId; if (s === 'peek') return 'peek:' + S.peekI; return s || ''; }
   function snap() { return { k: navKey(), s: GAME[S.screen] ? 'round' : S.screen, pid: S.personId, kid: S.kidId, pi: S.peekI, more: S.more || 0, y: window.scrollY }; }
   function navPush(e) { e = e || snap(); NAV.push(e); try { history.pushState({ kn: NAV.length }, ''); } catch (x) {} }
