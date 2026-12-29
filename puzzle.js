@@ -17,7 +17,9 @@
     for (y = 0; y < rows; y++) for (x = 0; x < cols; x++) P.push({ c: x, r: y, done: false });
     var order = P.map(function (p, k) { return k; });
     for (i = n - 1; i > 0; i--) { var j = Math.floor(r() * (i + 1)), t = order[i]; order[i] = order[j]; order[j] = t; }
-    order.forEach(function (k, s) { P[k].slot = s; });
+    // the tray holds up to 30 pieces; in bigger puzzles the rest wait and come in as places free up
+    var cap = Math.min(n, 30), wait = [];
+    order.forEach(function (k, s) { if (s < cap) P[k].slot = s; else { P[k].slot = -1; wait.push(P[k]); } });
 
     el.innerHTML = '<div class="pz-board"><canvas class="pz-ghost"></canvas><div class="pz-cell"></div><div class="pz-note">👀 זכרו את התמונה!</div></div>';
     var board = el.firstChild, ghost = board.firstChild, cell = board.children[1];
@@ -45,8 +47,17 @@
     function drawImg(ctx, ox, oy) { ctx.drawImage(img, G.sx, G.sy, G.sw, G.sh, ox, oy, G.bw, G.bh); }
     function put(p, cx, cy, sc) { p.x = cx; p.y = cy; p.el.style.transform = 'translate(' + (cx - G.cw / 2) + 'px,' + (cy - G.ch / 2) + 'px) scale(' + sc + ')'; }
     function home(p) { return [G.bx + (p.c + 0.5) * G.pw, G.by + (p.r + 0.5) * G.ph]; }
+    function show(p) { p.el.style.visibility = p.slot < 0 ? 'hidden' : ''; }
+    function leave(p) { // left the tray: the next waiting piece takes its place
+      if (p.out) return; p.out = true;
+      var q = wait.shift(); if (q) { q.slot = p.slot; show(q); toSlot(q); }
+    }
+    function back(p) { // returned to the tray: whoever took its place waits again
+      if (p.out) { P.forEach(function (q) { if (q !== p && !q.out && q.slot === p.slot) { q.slot = -1; show(q); wait.unshift(q); } }); p.out = false; }
+      toSlot(p);
+    }
     function toSlot(p) {
-      var row = Math.floor(p.slot / G.tc), col = p.slot % G.tc, inRow = row === G.tr - 1 ? n - row * G.tc : G.tc;
+      var row = Math.floor(p.slot / G.tc), col = p.slot % G.tc, inRow = row === G.tr - 1 ? cap - row * G.tc : G.tc;
       put(p, G.W / 2 + (col - (inRow - 1) / 2) * ((G.W - 16) / G.tc), G.ty + (row + 0.5) * (G.th / G.tr), G.ts);
     }
     function layout() {
@@ -59,8 +70,8 @@
       G.pw = bw / cols; G.ph = bh / rows; G.m = Math.ceil(0.27 * Math.min(G.pw, G.ph)) + 2; G.cw = G.pw + 2 * G.m; G.ch = G.ph + 2 * G.m;
       G.ty = G.by + bh + 10; G.th = Hh - G.ty - 10;
       var best = 0, TW = W - 16;
-      for (var c = 1; c <= n; c++) {
-        var rr = Math.ceil(n / c), s = Math.min(TW / c / (G.pw * 1.34), G.th / rr / (G.ph * 1.34), 0.95);
+      for (var c = 1; c <= cap; c++) {
+        var rr = Math.ceil(cap / c), s = Math.min(TW / c / (G.pw * 1.34), G.th / rr / (G.ph * 1.34), 0.95);
         if (s > best) { best = s; G.tc = c; G.tr = rr; G.ts = s; }
       }
       board.style.cssText = 'left:' + G.bx + 'px;top:' + G.by + 'px;width:' + bw + 'px;height:' + bh + 'px';
@@ -73,7 +84,7 @@
         path(q, p); q.save(); q.clip(); drawImg(q, G.m - p.c * G.pw, G.m - p.r * G.ph);
         path(q, p); q.lineWidth = 2.4; q.strokeStyle = 'rgba(255,255,255,.5)'; q.stroke(); q.restore();
         path(q, p); q.lineWidth = 0.9; q.strokeStyle = 'rgba(40,20,10,.55)'; q.stroke();
-        if (p.done) { var hh = home(p); put(p, hh[0], hh[1], 1); } else if (p.loose) put(p, G.bx + p.loose[0] * G.bw, G.by + p.loose[1] * G.bh, 1); else toSlot(p);
+        if (p.done) { var hh = home(p); put(p, hh[0], hh[1], 1); } else if (p.loose) put(p, G.bx + p.loose[0] * G.bw, G.by + p.loose[1] * G.bh, 1); else { show(p); if (p.slot >= 0) toSlot(p); }
       });
     }
     function reveal(area, ms) { // area = [top, right, bottom, left] as fractions to hide, or null for everything
@@ -92,7 +103,7 @@
         var s = sel; e.preventDefault(); select(null); s.x = q[0]; s.y = q[1]; drop(s); return;
       }
       P.forEach(function (p) {
-        if (p.done) return;
+        if (p.done || p.slot < 0) return;
         var d = Math.hypot(p.x - q[0], p.y - q[1]);
         if (d < bd && d < Math.max(34, Math.max(G.pw, G.ph) * (p.loose ? 1 : G.ts) * 0.85)) { bd = d; best = p; }
       });
@@ -122,13 +133,13 @@
     function drop(p) {
       var h = home(p), d = Math.hypot(p.x - h[0], p.y - h[1]);
       if (d < o.tol * Math.min(G.pw, G.ph)) {
-        p.done = true; p.loose = null; left--; put(p, h[0], h[1], 1); p.el.classList.remove('loose'); p.el.classList.add('in'); cell.classList.remove('on');
+        p.done = true; p.loose = null; left--; put(p, h[0], h[1], 1); p.el.classList.remove('loose'); p.el.classList.add('in'); cell.classList.remove('on'); leave(p);
         if (window.FX) { FX.snd.pop(); FX.buzz(15); }
         if (!left) finish();
         return;
       }
-      if (!inBoard(p.x, p.y)) { p.loose = null; p.el.classList.remove('loose'); toSlot(p); return; }
-      p.loose = [(p.x - G.bx) / G.bw, (p.y - G.by) / G.bh]; p.el.classList.add('loose'); put(p, p.x, p.y, 1);
+      if (!inBoard(p.x, p.y)) { p.loose = null; p.el.classList.remove('loose'); back(p); return; }
+      p.loose = [(p.x - G.bx) / G.bw, (p.y - G.by) / G.bh]; p.el.classList.add('loose'); put(p, p.x, p.y, 1); leave(p);
       if (o.onMiss) o.onMiss();
     }
     function finish() {
@@ -148,9 +159,9 @@
       // show the whole picture, or only the area around a piece that is still missing; false while something is already shown
       show: function (part, pulse) {
         if (tm || dead || !left) return false;
-        var open = P.filter(function (p) { return !p.done; }), p = open[Math.floor(Math.random() * open.length)];
+        var open = P.filter(function (p) { return !p.done && p.slot >= 0; }), p = open[Math.floor(Math.random() * open.length)];
         if (!part) { reveal(null, 5000); return true; }
-        var k = n > 6 ? 2 : 1, c = Math.min(p.c, cols - k), w = Math.min(p.r, rows - k);
+        var k = n > 40 ? 3 : n > 6 ? 2 : 1, c = Math.min(p.c, cols - k), w = Math.min(p.r, rows - k);
         reveal([w / rows, 1 - (c + k) / cols, 1 - (w + k) / rows, c / cols], 5000);
         if (pulse) { P.forEach(function (z) { z.el.classList.remove('hint'); }); void p.el.offsetWidth; p.el.classList.add('hint'); }
         return true;
@@ -158,7 +169,7 @@
       // the board was off the page and is back: a piece that was in the air returns to the tray
       resume: function () {
         if (dead) return;
-        if (drag) { var p = drag.p; drag = null; p.el.classList.remove('up', 'mv', 'loose'); p.loose = null; toSlot(p); }
+        if (drag) { var p = drag.p; drag = null; p.el.classList.remove('up', 'mv', 'loose'); p.loose = null; back(p); }
         layout();
       },
       left: function () { return left; },
