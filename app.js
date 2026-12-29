@@ -67,13 +67,14 @@
   }
 
   // ---------- backend (Google Apps Script) ----------
-  var REMOTE = { scores: [], questions: [], ok: false };
+  var REMOTE = { scores: [], questions: [], agent: [], ok: false };
+  function isAgent(x) { return !!x && x.m === 'agent'; } // events of the secret agent game travel as score rows with m = 'agent', which the leaderboard ignores
   function apiOn() { return !!(B && B.api); }
   function syncRemote() {
     if (!apiOn()) return Promise.resolve();
     return fetch(B.api + '?k=' + encodeURIComponent(B.apiKey) + '&a=all', { redirect: 'follow' })
       .then(function (r) { return r.json(); })
-      .then(function (j) { if (j && j.scores) { var sc = j.scores.map(function (x) { return { id: String(x.id), p: String(x.p), g: String(x.g), pts: +x.pts || 0, max: +x.max || 0, m: String(x.m), d: String(x.d), shared: +x.shared || 0 }; }).filter(function (x) { return /^\d{4}-\d{2}$/.test(x.m) && S && B.names && B.names[x.p]; }); REMOTE = { scores: sc, questions: (j.questions || []).filter(function (q) { return q && q.id && q.q; }), ok: true }; flushOutbox(); } })
+      .then(function (j) { if (j && j.scores) { var sc = j.scores.map(function (x) { return { id: String(x.id), p: String(x.p), g: String(x.g), pts: +x.pts || 0, max: +x.max || 0, m: String(x.m), d: String(x.d), shared: +x.shared || 0 }; }).filter(function (x) { return /^\d{4}-\d{2}$/.test(x.m) && S && B.names && B.names[x.p]; }); REMOTE = { scores: sc, agent: j.scores.filter(isAgent), questions: (j.questions || []).filter(function (q) { return q && q.id && q.q; }), ok: true }; flushOutbox(); } })
       .catch(function () { });
   }
   function post(a, d) {
@@ -88,7 +89,7 @@
     var item = box[0];
     return fetch(B.api, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ k: B.apiKey, a: item.a, d: item.d }), redirect: 'follow' })
       .then(function (r) { return r.json(); })
-      .then(function (j) { flushing = false; if (j && j.ok) { var b = load('outbox', []); b.shift(); save('outbox', b); if (item.a === 'score') REMOTE.scores.push(item.d); if (item.a === 'question') REMOTE.questions.push(item.d); return flushOutbox(); } })
+      .then(function (j) { flushing = false; if (j && j.ok) { var b = load('outbox', []); b.shift(); save('outbox', b); if (item.a === 'score') REMOTE[isAgent(item.d) ? 'agent' : 'scores'].push(item.d); if (item.a === 'question') REMOTE.questions.push(item.d); return flushOutbox(); } })
       .catch(function () { flushing = false; });
   }
   function wasReset(s) { // per-player reset: drop scores created before the cutoff time (from the bundle)
@@ -121,6 +122,7 @@
   var GAMES = [
     { id: 'daily', ic: '☀️', t: 'השאלות של היום', d: 'סבב חדש כל יום, מכל הסוגים', kid: true },
     { id: 'escape', ic: '🗝️', t: 'חדר בריחה', d: 'שלושה חדרים, חמש חידות בכל אחד ודלת אחת לפתוח', kid: true, added: '2026-12-29' },
+    { id: 'agent', ic: '🕵️', t: 'הסוכן הסודי', d: 'משימה סודית לכל אחד בארוחה, ובסוף מנחשים', kid: true, added: '2026-12-29' },
     { id: 'timeline', ic: '🕰️', t: 'ציר הזמן', d: 'ממקמים תמונות והודעות על ציר הזמן', kid: true },
     { id: 'who', ic: '💬', t: 'מי כתב את זה?', d: 'ציטוטים אמיתיים מהצ\'אט' },
     { id: 'tf', ic: '🤪', t: 'אמת או שטות', d: 'זה באמת קרה, או שהמשחק המציא?', kid: true, added: '2026-12-28' },
@@ -248,10 +250,10 @@
 
   // ---------- speech ----------
   function heVoice() { var v = window.speechSynthesis ? speechSynthesis.getVoices() : []; for (var i = 0; i < v.length; i++) if (/^he|iw/i.test(v[i].lang)) return v[i]; return null; }
-  function speak(t) {
+  function speak(t, vol) {
     if (!window.speechSynthesis) { toast('אין הקראה בדפדפן הזה'); return; }
     speechSynthesis.cancel();
-    var u = new SpeechSynthesisUtterance(t); u.lang = 'he-IL'; u.rate = 0.95; var v = heVoice(); if (v) u.voice = v;
+    var u = new SpeechSynthesisUtterance(t); u.lang = 'he-IL'; u.rate = 0.95; if (vol) u.volume = vol; var v = heVoice(); if (v) u.voice = v;
     speechSynthesis.speak(u);
     if (!v && !S.voiceWarned) setTimeout(function () { S.voiceWarned = true; if (!heVoice()) toast('אם לא שומעים: צריך להתקין קול עברי בהגדרות הטלפון'); }, 1500);
   }
@@ -261,10 +263,11 @@
   function render(html) { $app.innerHTML = html; window.scrollTo(0, 0); fillMedia($app); renderNav(); }
   // Bottom menu, on every screen and also in the middle of a round. While a round is on hold it carries a button back to it.
   var TABS = [['home', '🏠', 'בית'], ['games', '🎮', 'משחקים'], ['board', '🏆', 'תוצאות'], ['stats', '📊', 'במספרים'], ['add', '✍️', 'הוספה']];
-  var TAB_OF = { home: 'home', games: 'games', board: 'board', stats: 'stats', person: 'stats', kidp: 'stats', add: 'add' }; // other screens keep the tab they were opened from
+  var TAB_OF = { home: 'home', games: 'games', board: 'board', stats: 'stats', person: 'stats', kidp: 'stats', add: 'add', agent: 'games' }; // other screens keep the tab they were opened from
   var $nav = null;
   function renderNav() {
     if (S.E && S.screen !== 'esc') S.E.hide();
+    document.body.classList.toggle('ag-on', S.screen === 'agent');
     if (!$nav) { $nav = document.createElement('nav'); $nav.className = 'nav'; $nav.setAttribute('aria-label', 'תפריט ראשי'); document.body.appendChild($nav); }
     var inGame = !!GAME[S.screen], L = inGame ? null : S.live;
     S.tab = inGame ? 'games' : TAB_OF[S.screen] || S.tab || 'home';
@@ -303,7 +306,7 @@
     render(
       '<div class="hero"><div class="big">🎉</div><h1>כיף נס</h1><p style="font-size:22px;font-weight:800">המשחק!</p><p class="small">' + num(B.stats.total) + ' הודעות · ' + num(B.stats.photos) + ' תמונות · ' + B.stats.years + ' שנים של משפחה</p></div>' +
       '<div class="row" style="justify-content:space-between;margin-bottom:6px">' + meChip() + '<span class="mut small">' + fmtD(today()) + '</span></div>' +
-      (nextB ? '<div class="card" style="padding:12px 14px">🎂 <b>' + esc(nextB.t) + '</b></div>' : '') +
+      agentBanner() + (nextB ? '<div class="card" style="padding:12px 14px">🎂 <b>' + esc(nextB.t) + '</b></div>' : '') +
       '<button class="btn" data-go="' + (me ? 'games' : 'players') + '">▶️ שחקו</button>' +
       '<button class="btn sec" data-go="board">🏆 לוח התוצאות</button>' +
       '<button class="btn sec" data-go="stats">📊 הצ\'אט במספרים</button>' +
@@ -434,7 +437,7 @@
     var pids = activePids();
     var kid = pids.every(isKid);
     var len = S.len || load('len', 5);
-    var h = top('home', meChip()) + (pids.length === 1 ? hello(pids[0]) : '') + '<h2>מה משחקים?</h2>' +
+    var h = top('home', meChip()) + agentBanner() + (pids.length === 1 ? hello(pids[0]) : '') + '<h2>מה משחקים?</h2>' +
       '<div class="row" style="margin-bottom:10px"><span class="mut">כמה שאלות:</span>' + [3, 5, 10].map(function (n) { return '<button class="chip ' + (len === n ? 'on' : '') + '" data-act="len" data-v="' + n + '">' + n + '</button>'; }).join('') + '</div>';
     var sc = allScores().filter(function (s) { return s.m === month(); });
     GAMES.forEach(function (g) {
@@ -456,6 +459,7 @@
   // ---------- quiz ----------
   function startGame(gid) {
     if (gid === 'escape') return startEscape();
+    if (gid === 'agent') { if (window.FX) FX.unlock(); return agentShow('hub'); }
     roundSplash(gid, function () { startGame2(gid); });
   }
   function roundSplash(gid, cb) {
@@ -595,6 +599,21 @@
       });
     }).catch(function (e) { console.error(e); if (S.escAsk !== ask || S.screen !== 'esc') return; toast('הטלפון לא הצליח לפתוח את החדר, נסו לרענן'); goBack('games'); });
   }
+
+  // ---------- the secret agent (agent.js) ----------
+  function agent() {
+    if (S.AG || !B.agent || !window.Agent) return S.AG;
+    return (S.AG = Agent({
+      B: B, FX: window.FX, load: load, save: save, esc: esc, nm: nm, col: col, rng: rng, player: player, isKid: isKid, me: current, active: activePids, post: post, sync: syncRemote,
+      remote: function () { return REMOTE.agent; }, shuffle: function (a, r) { r = r || Math.random; a = a.slice(); for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(r() * (i + 1)), t = a[i]; a[i] = a[j]; a[j] = t; } return a; },
+      top: top, meChip: meChip, wa: waBtn, toast: toast, speak: speak, back: function () { goBack('agent'); }, here: function () { return S.screen === 'agent'; },
+      render: function (h) { S.screen = 'agent'; render(h); },
+      enter: function (fn) { var b = snap(); fn(); if (navKey() !== b.k) navPush(b); },
+      scores: function (list) { var all = load('scores', []); list.forEach(function (s) { all.push(s); post('score', s); }); save('scores', all); }
+    }));
+  }
+  function agentShow(v, p) { if (!agent()) { toast('המשחק לא נטען, נסו לרענן'); return; } S.screen = 'agent'; S.AG.show(v, p); }
+  function agentBanner() { return agent() ? S.AG.banner() : ''; }
 
   // ---------- timeline game ----------
   function startTimeline(pids, n) {
@@ -1017,14 +1036,15 @@
   if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
   try { history.replaceState({ kn: 0 }, ''); } catch (x) {}
   var NAV = [], GAME = { splash: 1, q: 1, reveal: 1, score: 1, tl: 1, tlr: 1, pz: 1, pzr: 1, esc: 1 };
-  function navKey() { var s = S.screen; if (GAME[s]) return 'game'; if (s === 'person') return 'person:' + S.personId; if (s === 'kidp') return 'kidp:' + S.kidId; if (s === 'peek') return 'peek:' + S.peekI; return s || ''; }
-  function snap() { return { k: navKey(), s: GAME[S.screen] ? 'round' : S.screen, pid: S.personId, kid: S.kidId, pi: S.peekI, more: S.more || 0, y: window.scrollY }; }
+  function navKey() { var s = S.screen; if (GAME[s]) return 'game'; if (s === 'person') return 'person:' + S.personId; if (s === 'kidp') return 'kidp:' + S.kidId; if (s === 'peek') return 'peek:' + S.peekI; if (s === 'agent') return 'agent:' + S.AG.view(); return s || ''; }
+  function snap() { return { k: navKey(), s: GAME[S.screen] ? 'round' : S.screen, pid: S.personId, kid: S.kidId, pi: S.peekI, more: S.more || 0, y: window.scrollY, av: S.screen === 'agent' && S.AG.view(), ap: S.screen === 'agent' && S.AG.who() }; }
   function navPush(e) { e = e || snap(); NAV.push(e); try { history.pushState({ kn: NAV.length }, ''); } catch (x) {} }
   function restore(e) {
     S.more = 0;
     if (e.s === 'person') { S.personId = e.pid; person(e.pid); }
     else if (e.s === 'kidp') { S.kidId = e.kid; kidPage(e.kid); }
     else if (e.s === 'peek') { S.more = e.more; S.personId = e.pid; S.kidId = e.kid; peek(e.pi); }
+    else if (e.s === 'agent') agentShow(e.av, e.ap);
     else go(e.s || 'home');
     var y = e.y || 0, t0 = Date.now(), moved = false;
     var onUser = function () { moved = true; };
@@ -1056,6 +1076,7 @@
     if (s === 'board') return board();
     if (s === 'stats') return stats();
     if (s === 'add') return addQ();
+    if (s === 'agent') return agentShow('hub');
   }
   document.addEventListener('pointerdown', function (e) { // a touch anywhere else closes the piece-count list
     var m = document.getElementById('pzlv'); if (m && !m.hidden && !e.target.closest('#pzlv,[data-act=pzmenu]')) m.hidden = true;
@@ -1086,6 +1107,7 @@
     else if (a === 'sharedgo') { S.shared = (S.sharedSel || []).slice(); if (!current()) save('me', S.shared[0]); games(); }
     else if (a === 'len') { S.len = +v; save('len', +v); games(); }
     else if (a === 'play') startGame(v);
+    else if (a === 'ag') S.AG.act(v, el);
     else if (a === 'ans') { if (S.R.ans == null) answer(+v); }
     else if (a === 'hint') { if (!S.R.hint) { S.R.hint = true; question(); } }
     else if (a === 'speak') speakQ();
