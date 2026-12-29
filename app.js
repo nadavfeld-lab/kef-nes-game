@@ -746,7 +746,11 @@
 
   // ---------- jigsaw puzzle (board itself in puzzle.js) ----------
   var PZ_POINTS = 20;
-  function pzSize(p) { var pl = player(p); if (!pl || !pl.kid) return [5, 6]; var a = parseFloat(pl.age); return a < 5 ? [2, 3] : a < 7 ? [3, 4] : [4, 5]; }
+  var PZ_LEVELS = [[2, 3], [3, 4], [4, 5], [5, 6], [6, 8], [7, 10]]; // 6, 12, 20, 30, 48, 70 pieces
+  function pzBase(p) { var pl = player(p); if (!pl || !pl.kid) return 3; var a = parseFloat(pl.age); return a < 5 ? 0 : a < 7 ? 1 : 2; } // the easiest level each player gets, by age
+  function pzLevel(p) { var v = load('pzlvl', {})[p], b = pzBase(p); return v > b && v < PZ_LEVELS.length ? v : b; } // harder one the player chose, remembered on this phone
+  function pzSize(p) { return PZ_LEVELS[pzLevel(p)]; }
+  function pzCount(z) { return z[0] * z[1]; }
   function startPuzzle(pids) { // one puzzle per player
     var r = rng(today() + '|pz|' + pids.join(',')), sn = seen(), used = {}, all = shuffle(B.puz || [], r);
     if (!all.length || !window.Puzzle) { toast('הפאזל לא נטען, נסו לרענן'); return games(); }
@@ -778,9 +782,27 @@
     P.deck[P.i] = free[Math.floor(Math.random() * free.length)];
     puzzle();
   }
+  function pzMenu() { // opens or closes the list of piece counts
+    var m = document.getElementById('pzlv'); if (m) m.hidden = !m.hidden;
+  }
+  function pzPick(btn, v) { // same picture with another number of pieces; asks for a second tap once pieces were placed
+    var P = S.P; if (!P || P.at !== 'pz') return;
+    var p = P.pids[P.i];
+    if (v === pzLevel(p)) return pzMenu();
+    if (P.api && !P.api.left()) return;
+    if (P.api && P.api.placed() && !btn.classList.contains('ask')) {
+      btn.classList.add('ask'); btn.textContent = 'להתחיל מחדש?';
+      setTimeout(function () { if (btn.isConnected) { btn.classList.remove('ask'); btn.textContent = pzCount(PZ_LEVELS[v]); } }, 3000);
+      return;
+    }
+    var all = load('pzlvl', {}); all[p] = v; save('pzlvl', all);
+    if (P.api) P.api.destroy();
+    puzzle();
+  }
   function pzHead() {
     var P = S.P, p = P.pids[P.i], kid = isKid(p), sz = pzSize(p);
-    return top('games', '<span class="row"><span class="mut">' + (sz[0] * sz[1]) + ' חלקים</span><button class="chip" data-act="pzswap">🔄 תמונה אחרת</button></span>') +
+    return top('games', '<span class="row"><button class="chip" data-act="pzmenu">🧩 ' + pzCount(sz) + ' חלקים ▾</button><button class="chip" data-act="pzswap">🔄 תמונה אחרת</button></span>') +
+      '<div class="pz-lw"><div class="pz-lv" id="pzlv" hidden><b>כמה חלקים?</b>' + PZ_LEVELS.map(function (z, k) { return k < pzBase(p) ? '' : '<button class="chip' + (k === pzLevel(p) ? ' on' : '') + '" data-act="pzpick" data-v="' + k + '">' + pzCount(z) + '</button>'; }).join('') + '</div></div>' +
       (P.pids.length > 1 ? '<div class="turn"><span class="dot" style="background:' + col(p) + '"></span>התור של ' + esc(nm(p)) + '</div>' : '') +
       '<div class="pz-bar"><button class="tool" data-act="pzhint" data-v="part">🔍 חלק מהתמונה' + (kid ? '' : ' <span dir="ltr">(-2)</span>') + '</button><button class="tool" data-act="pzhint" data-v="all">🖼️ כל התמונה' + (kid ? '' : ' <span dir="ltr">(-5)</span>') + '</button></div>';
   }
@@ -797,7 +819,7 @@
     }).then(function (im) {
       if (!el.isConnected || P.el !== el) return;
       P.t0 = Date.now();
-      P.api = Puzzle(el, { img: im, cols: sz[0], rows: sz[1], fx: z.fx, fy: z.fy, peek: kid ? 5000 : 3000, tol: kid ? 0.85 : 0.6, seed: hash(z.id + p + today()),
+      P.api = Puzzle(el, { img: im, cols: sz[0], rows: sz[1], fx: z.fx, fy: z.fy, peek: kid ? 5000 : 3000, tol: kid && pzCount(sz) < 30 ? 0.85 : 0.6, seed: hash(z.id + p + today()),
         onMiss: function () { P.miss++; if (window.FX) FX.snd.tick(); },
         onDone: function () { if (S.P !== P) return; if (el.isConnected) pzDone(); else { P.ready = true; P.t1 = Date.now(); } } });
       if (kid) speak('בואו נרכיב פאזל!');
@@ -820,14 +842,14 @@
     if (P.api.show(part, kid) && !kid) P.cost += part ? 2 : 5;
   }
   function pzDone() {
-    var P = S.P, p = P.pids[P.i], z = P.deck[P.i], kid = isKid(p);
+    var P = S.P, p = P.pids[P.i], z = P.deck[P.i], kid = isKid(p), n = pzCount(pzSize(p)), bk = n === pzCount(PZ_LEVELS[pzBase(p)]) ? p : p + '|' + n; // best time is kept per piece count
     P.sec = Math.max(1, Math.round((Date.now() - P.t0) / 1000));
-    // kids always get full points; adults lose a point for every 3 misplaced drops after the first 10
-    var pts = kid ? PZ_POINTS : Math.max(PZ_POINTS / 2, PZ_POINTS - Math.ceil(Math.max(0, P.miss - 10) / 3));
+    // kids always get full points; adults lose a point for every 3 misplaced drops after the first 10 (more are free in bigger puzzles)
+    var pts = kid ? PZ_POINTS : Math.max(PZ_POINTS / 2, PZ_POINTS - Math.ceil(Math.max(0, P.miss - Math.max(10, Math.round(n / 3))) / 3));
     pts = Math.max(5, pts - P.cost);
     P.last = pts; P.pts[p] += pts; P.max += PZ_POINTS;
     markSeen(p, 'pz' + z.id);
-    var best = load('pzbest', {}); P.record = !!best[p] && P.sec < best[p]; if (!best[p] || P.sec < best[p]) { best[p] = P.sec; save('pzbest', best); }
+    var best = load('pzbest', {}); P.record = !!best[bk] && P.sec < best[bk]; if (!best[bk] || P.sec < best[bk]) { best[bk] = P.sec; save('pzbest', best); }
     pzReveal();
     if (window.FX) { FX.right(pts, 0, false); FX.cannons(50); }
     if (kid) speak('כל הכבוד ' + nm(p) + '! הפאזל מוכן');
@@ -1035,6 +1057,9 @@
     if (s === 'stats') return stats();
     if (s === 'add') return addQ();
   }
+  document.addEventListener('pointerdown', function (e) { // a touch anywhere else closes the piece-count list
+    var m = document.getElementById('pzlv'); if (m && !m.hidden && !e.target.closest('#pzlv,[data-act=pzmenu]')) m.hidden = true;
+  });
   document.addEventListener('click', function (e) {
     var el = e.target.closest('[data-go],[data-act]'); if (!el) return;
     if (el.closest('.intro')) return;
@@ -1072,6 +1097,8 @@
     else if (a === 'tlnext') tlNext();
     else if (a === 'pzhint') pzHint(v);
     else if (a === 'pzswap') pzSwap(el);
+    else if (a === 'pzmenu') pzMenu();
+    else if (a === 'pzpick') pzPick(el, +v);
     else if (a === 'pznext') pzNext();
     else if (a === 'bm') { S.bm = v; board(); }
     else if (a === 'bg') { S.bg = v; board(); }
