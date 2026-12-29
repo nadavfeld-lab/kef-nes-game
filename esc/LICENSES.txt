@@ -1,0 +1,2 @@
+three.js: a trimmed bundle of three.js r188 (https://threejs.org), MIT License, Copyright (c) 2010-2026 three.js authors.
+Karantina and Rubik fonts (karantina-*.woff2, rubik-*.woff2): SIL Open Font License 1.1 (https://openfontlicense.org).

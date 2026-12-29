@@ -141,5 +141,5 @@
     else if (ratio >= 0.4) { SND.half(); confetti(90); rain(['👏', '🙂'], 10); }
     else { SND.pop(); rain(['💪', '🙃'], 10); }
   }
-  window.FX = { confetti: confetti, cannons: cannons, fireworks: fireworks, rain: rain, burstEmoji: burstEmoji, shake: shake, flash: flash, floatText: floatText, banner: banner, snd: SND, buzz: buzz, muted: muted, setMuted: setMuted, right: right, wrong: wrong, finish: finish, unlock: function () { var a = ac(); if (a && a.state === 'suspended') a.resume(); } };
+  window.FX = { tone: tone, confetti: confetti, cannons: cannons, fireworks: fireworks, rain: rain, burstEmoji: burstEmoji, shake: shake, flash: flash, floatText: floatText, banner: banner, snd: SND, buzz: buzz, muted: muted, setMuted: setMuted, right: right, wrong: wrong, finish: finish, unlock: function () { var a = ac(); if (a && a.state === 'suspended') a.resume(); } };
 })();
