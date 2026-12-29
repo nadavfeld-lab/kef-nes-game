@@ -870,11 +870,8 @@
     var g = gsel === 'all' ? null : gameById(gsel);
     var lines = ['🏆 לוח התוצאות, ' + MONTHS[+m.slice(5) - 1] + ' ' + m.slice(0, 4)];
     if (g) lines.push(g.ic + ' ' + g.t);
-    [['מבוגרים', false], ['ילדים', true]].forEach(function (x) {
-      var rows = totals(sc.filter(function (s) { return isKid(s.p) === x[1]; }));
-      if (rows.length) lines.push('', '*' + x[0] + '*');
-      rows.forEach(function (o, i) { lines.push((MEDALS[i] || (i + 1) + '.') + ' ' + nm(o.p) + ': ' + num(o.pts) + ' נקודות'); });
-    });
+    lines.push('');
+    totals(sc).forEach(function (o, i) { lines.push((MEDALS[i] || (i + 1) + '.') + ' ' + nm(o.p) + ': ' + num(o.pts) + ' נקודות'); });
     return waBtn(lines);
   }
 
@@ -894,10 +891,10 @@
     var h = top('home') + '<h2>🏆 לוח התוצאות</h2>';
     h += '<div class="row" style="margin-bottom:8px">' + ms.slice(0, 6).map(function (x) { return '<button class="chip ' + (x === m ? 'on' : '') + '" data-act="bm" data-v="' + x + '">' + MONTHS[+x.slice(5) - 1] + ' ' + x.slice(2, 4) + '</button>'; }).join('') + '</div>';
     h += '<div class="row" style="margin-bottom:10px"><button class="chip ' + (gsel === 'all' ? 'on' : '') + '" data-act="bg" data-v="all">הכל</button>' + GAMES.map(function (g) { return '<button class="chip ' + (gsel === g.id ? 'on' : '') + '" data-act="bg" data-v="' + g.id + '">' + g.ic + ' ' + g.t + '</button>'; }).join('') + '</div>';
-    h += lbCard('מבוגרים', sc.filter(function (s) { return !isKid(s.p); })) + lbCard('ילדים', sc.filter(function (s) { return isKid(s.p); })) + shareBoard(m, gsel, sc);
+    h += lbCard('כל המשפחה', sc) + shareBoard(m, gsel, sc);
     // cumulative history
     var tot = {}; all.forEach(function (s) { tot[s.p] = (tot[s.p] || 0) + (+s.pts); });
-    var winners = ms.filter(function (x) { return x < month(); }).map(function (x) { var t = {}; all.forEach(function (s) { if (s.m === x && !isKid(s.p)) t[s.p] = (t[s.p] || 0) + (+s.pts); }); var w = Object.keys(t).sort(function (a, b) { return t[b] - t[a]; })[0]; return w ? MONTHS[+x.slice(5) - 1] + ': ' + nm(w) : null; }).filter(Boolean);
+    var winners = ms.filter(function (x) { return x < month(); }).map(function (x) { var t = {}; all.forEach(function (s) { if (s.m === x) t[s.p] = (t[s.p] || 0) + (+s.pts); }); var w = Object.keys(t).sort(function (a, b) { return t[b] - t[a]; })[0]; return w ? MONTHS[+x.slice(5) - 1] + ': ' + nm(w) : null; }).filter(Boolean);
     h += '<div class="card"><h3>📚 היסטוריה מצטברת</h3>' + (Object.keys(tot).length ? Object.keys(tot).sort(function (a, b) { return tot[b] - tot[a]; }).map(function (p, i) { return '<div class="lb"><span class="pos">' + (i + 1) + '</span><span class="nm">' + esc(nm(p)) + '</span><span class="pt">' + num(tot[p]) + '</span></div>'; }).join('') : '<div class="mut">עוד אין תוצאות. מתחילים לשחק!</div>') +
       (winners.length ? '<div class="mut small" style="margin-top:8px">אלופי החודשים: ' + esc(winners.join(' · ')) + '</div>' : '') + '</div>';
     h += '<div class="trophy"><b>🏆 הגביע הנודד</b><div class="small">כל שישי בארוחה המשפחתית: מי שמוביל/ה באתגר השבועי (מבוגר וילד) מקבל/ת את הגביע לשבוע. התוצאות מתאפסות בתחילת כל חודש, וההיסטוריה נשמרת.</div></div>';
